@@ -7,41 +7,44 @@ struct FilterTabsView: View {
     let directCount: Int
 
     var body: some View {
-        HStack(spacing: 6) {
-            tabButton(tab: .all, count: allCount)
-            tabButton(tab: .mentionsAndReviews, count: directCount)
+        HStack(spacing: GCSpacing.xxs) {
+            segmentButton(tab: .all, count: allCount)
+            segmentButton(tab: .mentionsAndReviews, count: directCount)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(2.5)
+        .background(
+            RoundedRectangle(cornerRadius: GCRadius.segmented, style: .continuous)
+                .fill(GCColor.segmentedTrack)
+        )
+        .padding(.horizontal, GCSpacing.lg)
+        .padding(.bottom, 10)
     }
 
-    private func tabButton(tab: NotificationFilterTab, count: Int) -> some View {
+    private func segmentButton(tab: NotificationFilterTab, count: Int) -> some View {
         let isSelected = selectedTab == tab
         return Button {
-            selectedTab = tab
+            withAnimation(.easeInOut(duration: 0.15)) {
+                selectedTab = tab
+            }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: GCSpacing.sm) {
                 Text(tab.label)
                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                Text("\(count)")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(
-                        Capsule()
-                            .fill(isSelected ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.15))
-                    )
+                    .foregroundStyle(isSelected ? GCColor.textPrimary : GCColor.textSecondary)
+                GCCountPill(count: count, isEmphasized: isSelected)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 5)
+            .frame(height: GCSize.segmentedHeight)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
+                RoundedRectangle(cornerRadius: GCRadius.md - 1, style: .continuous)
+                    .fill(isSelected ? GCColor.segmentedActive : Color.clear)
+                    .shadow(
+                        color: isSelected ? GCColor.segmentedShadow : Color.clear,
+                        radius: isSelected ? 2 : 0,
+                        y: isSelected ? 1 : 0
+                    )
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.2), lineWidth: 1)
-            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

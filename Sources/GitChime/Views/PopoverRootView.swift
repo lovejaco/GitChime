@@ -22,7 +22,7 @@ struct PopoverRootView: View {
                 mainInboxView
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(GCColor.windowBackground)
     }
 
     private var mainInboxView: some View {
@@ -32,8 +32,6 @@ struct PopoverRootView: View {
                     store: store,
                     onOpenSettings: { showingSettings = true }
                 )
-
-                Divider()
 
                 FilterTabsView(
                     selectedTab: $store.selectedTab,
@@ -56,8 +54,8 @@ struct PopoverRootView: View {
                 UndoToastView(action: toast) {
                     store.undoLatest()
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+                .padding(.horizontal, GCSpacing.lg)
+                .padding(.bottom, GCSpacing.lg)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -67,13 +65,13 @@ struct PopoverRootView: View {
     @ViewBuilder
     private var notificationContent: some View {
         if store.isLoading && store.notifications.isEmpty {
-            VStack(spacing: 10) {
+            VStack(spacing: GCSpacing.md + 2) {
                 Spacer()
                 ProgressView()
                     .controlSize(.regular)
                 Text("알림을 불러오는 중...")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(GCTypography.body)
+                    .foregroundStyle(GCColor.textSecondary)
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,7 +79,7 @@ struct PopoverRootView: View {
             emptyStateView
         } else {
             ScrollView {
-                LazyVStack(spacing: 10) {
+                LazyVStack(spacing: GCSpacing.md + 2) {
                     ForEach(store.repositoryGroups) { group in
                         RepositoryGroupView(
                             group: group,
@@ -116,74 +114,82 @@ struct PopoverRootView: View {
                         )
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, store.pendingToast == nil ? 12 : 64)
+                .padding(.horizontal, GCSpacing.lg)
+                .padding(.top, GCSpacing.xs)
+                .padding(.bottom, store.pendingToast == nil ? GCSpacing.lg + 2 : 64)
             }
         }
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: GCSpacing.md) {
             Spacer()
             Image(systemName: store.selectedTab == .mentionsAndReviews ? "checkmark.seal" : "tray")
-                .font(.system(size: 32, weight: .light))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(GCColor.textTertiary)
             Text(store.selectedTab == .mentionsAndReviews
                  ? "리뷰 요청이나 멘션 알림이 없습니다"
                  : "읽지 않은 알림이 없습니다")
-                .font(.headline)
+                .font(GCTypography.sectionTitle)
+                .foregroundStyle(GCColor.textPrimary)
             Text("새 알림이 도착하면 여기에 레포지토리별로 표시됩니다.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(GCTypography.meta)
+                .foregroundStyle(GCColor.textSecondary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, GCSpacing.xxl)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func errorBanner(message: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: GCSpacing.md) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(store.isAuthError ? .red : .orange)
-                .font(.caption)
+                .foregroundStyle(store.isAuthError ? GCColor.danger : GCColor.warning)
+                .font(.system(size: 12))
             Text(message)
-                .font(.caption)
+                .font(GCTypography.meta)
+                .foregroundStyle(GCColor.textPrimary)
                 .lineLimit(2)
-            Spacer(minLength: 4)
+            Spacer(minLength: GCSpacing.xs)
             if store.isAuthError {
                 Button("토큰 설정") {
                     showingSettings = true
                 }
-                .font(.caption.weight(.medium))
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(GCCompactActionButtonStyle(role: .danger))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background((store.isAuthError ? Color.red : Color.orange).opacity(0.12))
+        .padding(.horizontal, GCSpacing.lg)
+        .padding(.vertical, GCSpacing.md)
+        .background(
+            RoundedRectangle(cornerRadius: GCRadius.md, style: .continuous)
+                .fill(store.isAuthError ? GCColor.dangerSoftBackground : GCColor.warningSoftBackground)
+        )
+        .padding(.horizontal, GCSpacing.lg)
+        .padding(.bottom, GCSpacing.md)
     }
 
     private var pausedBanner: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: GCSpacing.md) {
             Image(systemName: "pause.circle.fill")
-                .foregroundStyle(.secondary)
-                .font(.caption)
+                .foregroundStyle(GCColor.textSecondary)
+                .font(.system(size: 12))
             Text("자동 폴링이 일시정지되어 있습니다.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(GCTypography.meta)
+                .foregroundStyle(GCColor.textSecondary)
             Spacer()
             Button("재개") {
                 store.togglePause()
             }
-            .font(.caption.weight(.medium))
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
+            .buttonStyle(GCCompactActionButtonStyle(role: .neutral))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.secondary.opacity(0.08))
+        .padding(.horizontal, GCSpacing.lg)
+        .padding(.vertical, GCSpacing.sm)
+        .background(
+            RoundedRectangle(cornerRadius: GCRadius.md, style: .continuous)
+                .fill(GCColor.subtleFill)
+        )
+        .padding(.horizontal, GCSpacing.lg)
+        .padding(.bottom, GCSpacing.md)
     }
 }

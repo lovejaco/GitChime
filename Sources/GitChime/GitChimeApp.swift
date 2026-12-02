@@ -51,8 +51,8 @@ struct GitChimeApp: App {
                 store: appDelegate.store,
                 launchAtLoginService: appDelegate.launchAtLoginService
             )
-            .frame(width: 390)
-            .frame(minHeight: 360, maxHeight: 540)
+            .frame(width: GCSize.popoverWidth)
+            .frame(minHeight: GCSize.popoverMinHeight, maxHeight: GCSize.popoverMaxHeight)
         } label: {
             MenuBarLabelView(store: appDelegate.store)
         }

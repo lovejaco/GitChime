@@ -15,195 +15,271 @@ struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            Divider()
+            sectionDivider
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: GCSpacing.lg) {
                     accountSection
-                    Divider()
                     pollingSection
-                    Divider()
                     systemSection
-                    Divider()
                     hiddenReposSection
                 }
-                .padding(14)
+                .padding(GCSpacing.lg)
             }
 
-            Divider()
+            sectionDivider
             footerBar
         }
+        .background(GCColor.windowBackground)
         .onAppear {
             launchAtLoginEnabled = launchAtLoginService.isEnabled
         }
     }
 
+    private var sectionDivider: some View {
+        Rectangle()
+            .fill(GCColor.borderSubtle)
+            .frame(height: 1)
+    }
+
     private var topBar: some View {
         HStack {
             Button(action: onBack) {
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 11, weight: .semibold))
                     Text("뒤로")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(GCTypography.rowTitle)
                 }
+                .foregroundStyle(GCColor.accent)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
 
             Spacer()
 
             Text("설정")
-                .font(.system(size: 13, weight: .semibold))
+                .font(GCTypography.sectionTitle)
+                .foregroundStyle(GCColor.textPrimary)
 
             Spacer()
 
-            // Balance spacing
-            Color.clear.frame(width: 40, height: 1)
+            Color.clear.frame(width: 42, height: 1)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, GCSpacing.lg + 2)
+        .padding(.vertical, 11)
     }
 
     private var accountSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("GitHub 연결")
-                .font(.system(size: 12, weight: .semibold))
+        GCSettingsSection(title: "GitHub 연결") {
+            VStack(spacing: 0) {
+                HStack(spacing: GCSpacing.md) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.username.map { "@\($0)" } ?? "GitHub 연결됨")
+                            .font(GCTypography.groupHeader)
+                            .foregroundStyle(GCColor.textPrimary)
+                        Text(store.isAuthError ? "토큰 재설정이 필요합니다" : "PAT · macOS 키체인 저장")
+                            .font(GCTypography.meta)
+                            .foregroundStyle(store.isAuthError ? GCColor.danger : GCColor.textSecondary)
+                    }
 
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(store.username.map { "@\($0)" } ?? "GitHub 연결됨")
-                        .font(.system(size: 12, weight: .medium))
-                    Text(store.isAuthError ? "토큰 재설정이 필요합니다" : "PAT (macOS 키체인 저장)")
-                        .font(.caption)
-                        .foregroundStyle(store.isAuthError ? .red : .secondary)
+                    Spacer()
+
+                    HStack(spacing: GCSpacing.sm - 1) {
+                        Button(showTokenEditor ? "취소" : "토큰 변경") {
+                            showTokenEditor.toggle()
+                            newTokenInput = ""
+                        }
+                        .buttonStyle(GCCompactActionButtonStyle(role: .neutral))
+
+                        Button("로그아웃") {
+                            store.signOut()
+                        }
+                        .buttonStyle(GCCompactActionButtonStyle(role: .danger))
+                    }
                 }
+                .padding(.horizontal, GCSpacing.lg)
+                .padding(.vertical, 10)
 
-                Spacer()
+                if showTokenEditor {
+                    sectionDivider
 
-                Button(showTokenEditor ? "취소" : "토큰 변경") {
-                    showTokenEditor.toggle()
-                    newTokenInput = ""
-                }
-                .controlSize(.small)
-
-                Button("로그아웃", role: .destructive) {
-                    store.signOut()
-                }
-                .controlSize(.small)
-            }
-
-            if showTokenEditor {
-                HStack(spacing: 6) {
-                    SecureField("새 PAT 입력", text: $newTokenInput)
-                        .textFieldStyle(.roundedBorder)
-                    Button("저장") {
-                        Task {
-                            if await store.saveToken(newTokenInput) {
-                                newTokenInput = ""
-                                showTokenEditor = false
+                    HStack(spacing: GCSpacing.sm) {
+                        SecureField("새 PAT 입력", text: $newTokenInput)
+                            .textFieldStyle(.roundedBorder)
+                            .font(GCTypography.body)
+                        Button("저장") {
+                            Task {
+                                if await store.saveToken(newTokenInput) {
+                                    newTokenInput = ""
+                                    showTokenEditor = false
+                                }
                             }
                         }
+                        .buttonStyle(GCCompactActionButtonStyle(role: .accent))
+                        .disabled(newTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isValidatingToken)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(newTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isValidatingToken)
+                    .padding(.horizontal, GCSpacing.lg)
+                    .padding(.vertical, GCSpacing.md)
                 }
             }
         }
     }
 
     private var pollingSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("폴링 주기")
-                    .font(.system(size: 12, weight: .semibold))
-                Spacer()
-                Picker("폴링 주기", selection: $store.settings.pollingInterval) {
-                    ForEach(PollingIntervalOption.allCases) { option in
-                        Text(option.label).tag(option)
+        GCSettingsSection(title: "동기화") {
+            HStack(spacing: GCSpacing.md) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("폴링 주기")
+                        .font(GCTypography.rowTitle)
+                        .foregroundStyle(GCColor.textPrimary)
+
+                    if let serverInterval = store.serverPollInterval,
+                       serverInterval > store.settings.pollingInterval.rawValue {
+                        Text("서버 권장 하한(\(serverInterval)초) 적용 중")
+                            .font(GCTypography.meta)
+                            .foregroundStyle(GCColor.textSecondary)
+                    } else {
+                        Text("변경 없으면 304로 Rate Limit 미소모")
+                            .font(GCTypography.meta)
+                            .foregroundStyle(GCColor.textSecondary)
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 170)
-            }
 
-            if let serverInterval = store.serverPollInterval,
-               serverInterval > store.settings.pollingInterval.rawValue {
-                Text("GitHub 서버 권장 하한선(\(serverInterval)초)에 맞춰 자동으로 \(serverInterval)초 간격으로 동작합니다.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("변경이 없으면 304 응답으로 API Rate Limit을 소모하지 않습니다.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                Spacer(minLength: GCSpacing.sm)
+
+                pollingSegmentedControl
             }
+            .padding(.horizontal, GCSpacing.lg)
+            .padding(.vertical, 10)
         }
     }
 
-    private var systemSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("시스템 연동")
-                .font(.system(size: 12, weight: .semibold))
-
-            Toggle("새 알림 도착 시 macOS 배너 표시 (무음)", isOn: $store.settings.systemNotificationsEnabled)
-                .font(.system(size: 12))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(
-                    "로그인 시 자동 실행",
-                    isOn: Binding(
-                        get: { launchAtLoginEnabled },
-                        set: { newValue in
-                            do {
-                                try launchAtLoginService.setEnabled(newValue)
-                                launchAtLoginEnabled = launchAtLoginService.isEnabled
-                                launchAtLoginError = nil
-                            } catch {
-                                launchAtLoginError = error.localizedDescription
-                            }
-                        }
-                    )
-                )
-                .font(.system(size: 12))
-                .disabled(!launchAtLoginService.isAvailable)
-
-                if !launchAtLoginService.isAvailable {
-                    Text(".app 번들로 실행할 때만 로그인 자동 실행을 설정할 수 있습니다.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else if let launchAtLoginError {
-                    Text(launchAtLoginError)
-                        .font(.caption2)
-                        .foregroundStyle(.red)
+    private var pollingSegmentedControl: some View {
+        HStack(spacing: GCSpacing.xxs) {
+            ForEach(PollingIntervalOption.allCases) { option in
+                let isSelected = store.settings.pollingInterval == option
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        store.settings.pollingInterval = option
+                    }
+                } label: {
+                    Text(option.label)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? GCColor.textPrimary : GCColor.textSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: GCRadius.sm - 1, style: .continuous)
+                                .fill(isSelected ? GCColor.segmentedActive : Color.clear)
+                                .shadow(
+                                    color: isSelected ? GCColor.segmentedShadow : Color.clear,
+                                    radius: isSelected ? 1.5 : 0,
+                                    y: isSelected ? 1 : 0
+                                )
+                        )
                 }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: GCRadius.sm + 1, style: .continuous)
+                .fill(GCColor.segmentedTrack)
+        )
+    }
+
+    private var systemSection: some View {
+        GCSettingsSection(title: "시스템 연동") {
+            VStack(spacing: 0) {
+                HStack(spacing: GCSpacing.md) {
+                    Text("새 알림 macOS 배너 표시 (무음)")
+                        .font(GCTypography.body)
+                        .foregroundStyle(GCColor.textPrimary)
+                    Spacer()
+                    Toggle("", isOn: $store.settings.systemNotificationsEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, GCSpacing.lg)
+                .padding(.vertical, 9)
+
+                sectionDivider
+
+                VStack(alignment: .leading, spacing: GCSpacing.xs) {
+                    HStack(spacing: GCSpacing.md) {
+                        Text("로그인 시 자동 실행")
+                            .font(GCTypography.body)
+                            .foregroundStyle(launchAtLoginService.isAvailable ? GCColor.textPrimary : GCColor.textSecondary)
+                        Spacer()
+                        Toggle(
+                            "",
+                            isOn: Binding(
+                                get: { launchAtLoginEnabled },
+                                set: { newValue in
+                                    do {
+                                        try launchAtLoginService.setEnabled(newValue)
+                                        launchAtLoginEnabled = launchAtLoginService.isEnabled
+                                        launchAtLoginError = nil
+                                    } catch {
+                                        launchAtLoginError = error.localizedDescription
+                                    }
+                                }
+                            )
+                        )
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(!launchAtLoginService.isAvailable)
+                    }
+
+                    if !launchAtLoginService.isAvailable {
+                        Text(".app 번들로 실행할 때만 로그인 자동 실행을 설정할 수 있습니다.")
+                            .font(GCTypography.meta)
+                            .foregroundStyle(GCColor.textTertiary)
+                    } else if let launchAtLoginError {
+                        Text(launchAtLoginError)
+                            .font(GCTypography.meta)
+                            .foregroundStyle(GCColor.danger)
+                    }
+                }
+                .padding(.horizontal, GCSpacing.lg)
+                .padding(.vertical, 9)
             }
         }
     }
 
     private var hiddenReposSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("숨긴 레포지토리")
-                .font(.system(size: 12, weight: .semibold))
-
+        GCSettingsSection(title: "숨긴 레포지토리") {
             if store.settings.hiddenRepositories.isEmpty {
-                Text("숨긴 레포지토리가 없습니다.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack {
+                    Text("숨긴 레포지토리가 없습니다.")
+                        .font(GCTypography.meta)
+                        .foregroundStyle(GCColor.textSecondary)
+                    Spacer()
+                }
+                .padding(.horizontal, GCSpacing.lg)
+                .padding(.vertical, 10)
             } else {
-                VStack(spacing: 6) {
-                    ForEach(store.settings.hiddenRepositories, id: \.self) { repo in
-                        HStack {
+                VStack(spacing: 0) {
+                    ForEach(Array(store.settings.hiddenRepositories.enumerated()), id: \.element) { index, repo in
+                        if index > 0 {
+                            sectionDivider
+                        }
+                        HStack(spacing: GCSpacing.md) {
                             Text(repo)
-                                .font(.system(size: 11))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(GCColor.textSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer()
                             Button("숨김 해제") {
                                 store.unhideRepository(repo)
                             }
-                            .controlSize(.mini)
+                            .buttonStyle(GCCompactActionButtonStyle(role: .neutral))
                         }
+                        .padding(.horizontal, GCSpacing.lg)
+                        .padding(.vertical, GCSpacing.md)
                     }
                 }
             }
@@ -213,16 +289,17 @@ struct SettingsView: View {
     private var footerBar: some View {
         HStack {
             Text("GitChime v1.0.0")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(GCTypography.meta)
+                .foregroundStyle(GCColor.textSecondary)
             Spacer()
             Button("GitChime 종료") {
                 NSApplication.shared.terminate(nil)
             }
-            .font(.caption)
-            .buttonStyle(.borderless)
+            .font(GCTypography.control)
+            .foregroundStyle(GCColor.danger)
+            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, GCSpacing.lg + 2)
+        .padding(.vertical, 9)
     }
 }

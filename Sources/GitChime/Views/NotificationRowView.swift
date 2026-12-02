@@ -11,31 +11,34 @@ struct NotificationRowView: View {
     @State private var isHovered = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: GCSpacing.md) {
             Image(systemName: notification.subjectKind.symbolName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(iconColor)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(notification.subjectKind.semanticColor)
                 .frame(width: 18, height: 18)
                 .padding(.top, 1)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: GCSpacing.xs) {
                 Text(notification.subject.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
+                    .font(GCTypography.rowTitle)
+                    .foregroundStyle(GCColor.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
-                HStack(spacing: 6) {
-                    reasonBadge
+                HStack(spacing: GCSpacing.sm) {
+                    GCSemanticBadge(
+                        text: notification.notificationReason.displayLabel,
+                        tone: notification.notificationReason.badgeTone
+                    )
                     Text(relativeTimestamp)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .font(GCTypography.meta)
+                        .foregroundStyle(GCColor.textTertiary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if isHovered {
-                HStack(spacing: 2) {
+                HStack(spacing: 3) {
                     actionButton(
                         symbol: "envelope.open",
                         helpText: "읽음 처리",
@@ -56,11 +59,11 @@ struct NotificationRowView: View {
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, GCSpacing.md)
         .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isHovered ? Color.accentColor.opacity(0.1) : Color.clear)
+            RoundedRectangle(cornerRadius: GCRadius.md, style: .continuous)
+                .fill(isHovered ? GCColor.hoverFill : Color.clear)
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
@@ -73,48 +76,20 @@ struct NotificationRowView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .medium))
-                .frame(width: 22, height: 22)
+                .foregroundStyle(GCColor.textSecondary)
+                .frame(width: GCSize.actionButton, height: GCSize.actionButton)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color(nsColor: .controlBackgroundColor))
+                    RoundedRectangle(cornerRadius: GCRadius.sm, style: .continuous)
+                        .fill(GCColor.surfaceElevated)
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: GCRadius.sm, style: .continuous)
+                        .strokeBorder(GCColor.borderSubtle, lineWidth: 1)
+                )
+                .shadow(color: GCColor.cardShadow, radius: 1.5, y: 1)
         }
         .buttonStyle(.plain)
         .help(helpText)
-    }
-
-    private var reasonBadge: some View {
-        let isDirect = notification.notificationReason.isDirectAttention
-        return Text(notification.notificationReason.displayLabel)
-            .font(.system(size: 10, weight: isDirect ? .semibold : .medium))
-            .foregroundStyle(isDirect ? Color.accentColor : Color.secondary)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(
-                Capsule()
-                    .fill(isDirect ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.12))
-            )
-    }
-
-    private var iconColor: Color {
-        switch notification.subjectKind {
-        case .pullRequest:
-            return .indigo
-        case .issue:
-            return .orange
-        case .release:
-            return .blue
-        case .discussion:
-            return .teal
-        case .commit:
-            return .secondary
-        case .checkSuite, .repositoryVulnerabilityAlert:
-            return .red
-        case .repositoryInvitation:
-            return .purple
-        case .other:
-            return .secondary
-        }
     }
 
     private var relativeTimestamp: String {

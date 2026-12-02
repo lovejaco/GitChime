@@ -10,21 +10,20 @@ struct UndoToastView: View {
             HStack(spacing: 10) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(GCColor.accent)
 
                 Text(action.message)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(GCTypography.rowTitle)
+                    .foregroundStyle(GCColor.textPrimary)
                     .lineLimit(1)
 
-                Spacer(minLength: 6)
+                Spacer(minLength: GCSpacing.sm)
 
                 Button("실행 취소", action: onUndo)
-                    .font(.system(size: 11, weight: .semibold))
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
+                    .buttonStyle(GCCompactActionButtonStyle(role: .accent))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, GCSpacing.lg)
+            .padding(.vertical, GCSpacing.md)
 
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
                 let total = max(0.1, action.expiresAt.timeIntervalSince(action.createdAt))
@@ -33,17 +32,21 @@ struct UndoToastView: View {
 
                 GeometryReader { geo in
                     Rectangle()
-                        .fill(Color.accentColor.opacity(0.75))
+                        .fill(GCColor.accent.opacity(0.8))
                         .frame(width: geo.size.width * progress, height: 2)
                 }
                 .frame(height: 2)
             }
         }
-        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1)
+        .background(
+            RoundedRectangle(cornerRadius: GCRadius.card - 1, style: .continuous)
+                .fill(GCColor.surfaceElevated)
         )
-        .shadow(color: Color.black.opacity(0.18), radius: 8, y: 4)
+        .overlay(
+            RoundedRectangle(cornerRadius: GCRadius.card - 1, style: .continuous)
+                .strokeBorder(GCColor.borderStrong, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: GCRadius.card - 1, style: .continuous))
+        .shadow(color: GCColor.toastShadow, radius: 10, y: 4)
     }
 }

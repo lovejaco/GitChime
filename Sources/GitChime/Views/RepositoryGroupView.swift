@@ -21,10 +21,11 @@ struct RepositoryGroupView: View {
             headerView
 
             if !isCollapsed {
-                Divider()
-                    .opacity(0.6)
+                Rectangle()
+                    .fill(GCColor.borderSubtle)
+                    .frame(height: 1)
 
-                VStack(spacing: 2) {
+                VStack(spacing: GCSpacing.xxs) {
                     ForEach(group.notifications) { notification in
                         NotificationRowView(
                             notification: notification,
@@ -35,67 +36,55 @@ struct RepositoryGroupView: View {
                         )
                     }
                 }
-                .padding(.vertical, 4)
-                .padding(.horizontal, 4)
+                .padding(GCSpacing.xs)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.16), lineWidth: 1)
-        )
+        .gcSurfaceCard(cornerRadius: GCRadius.card)
     }
 
     private var headerView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: GCSpacing.sm) {
             Button(action: onToggleCollapse) {
-                HStack(spacing: 6) {
+                HStack(spacing: GCSpacing.sm) {
                     Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GCColor.textTertiary)
                         .frame(width: 12)
 
                     Image(systemName: group.isPrivate ? "lock.fill" : "book.closed")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GCColor.textTertiary)
 
                     Text(group.repositoryFullName)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(GCTypography.groupHeader)
+                        .foregroundStyle(GCColor.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
 
-                    Text("\(group.notifications.count)")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                    GCCountPill(count: group.notifications.count)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: GCSpacing.xs)
 
-            HStack(spacing: 2) {
-                Button(action: onMarkAllRead) {
-                    Image(systemName: "envelope.open")
-                        .font(.system(size: 11))
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.borderless)
-                .help("이 레포 모두 읽음 처리")
+            HStack(spacing: GCSpacing.xxs) {
+                GCHoverIconButton(
+                    systemImage: "envelope.open",
+                    helpText: "이 레포 모두 읽음 처리",
+                    size: GCSize.actionButton - 2,
+                    iconSize: 11,
+                    action: onMarkAllRead
+                )
 
-                Button(action: onMarkAllDone) {
-                    Image(systemName: "checkmark.circle")
-                        .font(.system(size: 11))
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.borderless)
-                .help("이 레포 모두 완료 처리")
+                GCHoverIconButton(
+                    systemImage: "checkmark.circle",
+                    helpText: "이 레포 모두 완료 처리",
+                    size: GCSize.actionButton - 2,
+                    iconSize: 11,
+                    action: onMarkAllDone
+                )
 
                 Menu {
                     Button("GitHub에서 열기", action: onOpenRepository)
@@ -103,8 +92,9 @@ struct RepositoryGroupView: View {
                     Button("이 레포 숨기기", action: onHideRepository)
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 11))
-                        .frame(width: 22, height: 22)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(GCColor.textSecondary)
+                        .frame(width: GCSize.actionButton - 2, height: GCSize.actionButton - 2)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -114,7 +104,7 @@ struct RepositoryGroupView: View {
             .opacity(isHeaderHovered ? 1.0 : 0.72)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.vertical, GCSpacing.md)
         .onHover { hovering in
             isHeaderHovered = hovering
         }
