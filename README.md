@@ -46,3 +46,7 @@ open dist/GitChime.app
 1. 앱 첫 실행 시 **"GitHub에서 토큰 발급받기"** 버튼을 누르거나 [GitHub Token 생성 페이지](https://github.com/settings/tokens/new?scopes=notifications&description=GitChime)로 이동합니다.
 2. `notifications` 스코프만 체크되어 있는지 확인한 뒤 토큰을 생성합니다.
 3. 생성된 `ghp_...` 토큰을 GitChime에 붙여넣고 **연결하기**를 누릅니다.
+
+## 라이선스
+
+이 프로젝트는 [MIT License](LICENSE)를 따릅니다.
