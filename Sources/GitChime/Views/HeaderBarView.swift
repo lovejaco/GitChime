@@ -25,8 +25,13 @@ struct HeaderBarView: View {
             HStack(spacing: 3) {
                 GCHoverIconButton(
                     systemImage: store.settings.isPaused ? "play.fill" : "pause.fill",
-                    helpText: store.settings.isPaused ? "폴링 재개" : "폴링 일시정지",
-                    isActive: store.settings.isPaused
+                    helpText: store.settings.isPaused ? "동기화 재개" : "동기화 일시정지",
+                    isActive: store.settings.isPaused,
+                    activeForeground: GCColor.warning,
+                    activeBackground: GCColor.warningSoftBackground,
+                    hoverForeground: GCColor.textPrimary,
+                    hoverBackground: GCColor.subtleFill,
+                    tooltipPlacement: .bottomTrailing
                 ) {
                     store.togglePause()
                 }
@@ -38,7 +43,10 @@ struct HeaderBarView: View {
                 } else {
                     GCHoverIconButton(
                         systemImage: "arrow.clockwise",
-                        helpText: "지금 새로고침"
+                        helpText: "새로고침",
+                        hoverForeground: GCColor.accent,
+                        hoverBackground: GCColor.accentSoftBackground,
+                        tooltipPlacement: .bottomTrailing
                     ) {
                         Task {
                             await store.refreshNow(forceFullFetch: true)
@@ -49,12 +57,16 @@ struct HeaderBarView: View {
                 GCHoverIconButton(
                     systemImage: "gearshape",
                     helpText: "설정",
+                    tooltipPlacement: .bottomTrailing,
                     action: onOpenSettings
                 )
 
                 GCHoverIconButton(
                     systemImage: "power",
-                    helpText: "GitChime 종료"
+                    helpText: "종료",
+                    hoverForeground: GCColor.danger,
+                    hoverBackground: GCColor.dangerSoftBackground,
+                    tooltipPlacement: .bottomTrailing
                 ) {
                     NSApplication.shared.terminate(nil)
                 }
@@ -63,6 +75,7 @@ struct HeaderBarView: View {
         .padding(.horizontal, GCSpacing.lg + 2)
         .padding(.top, GCSpacing.lg)
         .padding(.bottom, 10)
+        .zIndex(30)
     }
 
     private var appIconBadge: some View {

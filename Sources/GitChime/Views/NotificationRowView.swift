@@ -36,60 +36,92 @@ struct NotificationRowView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            if isHovered {
-                HStack(spacing: 3) {
-                    actionButton(
-                        symbol: "envelope.open",
-                        helpText: "읽음 처리",
-                        action: onRead
-                    )
-                    actionButton(
-                        symbol: "checkmark",
-                        helpText: "완료 처리 (인박스에서 제거)",
-                        action: onDone
-                    )
-                    actionButton(
-                        symbol: "bell.slash",
-                        helpText: "이 스레드 무시 (음소거 + 완료)",
-                        action: onIgnore
-                    )
-                }
-                .padding(.top, 1)
-                .transition(.opacity)
-            }
         }
         .padding(.horizontal, GCSpacing.md)
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: GCRadius.md, style: .continuous)
-                .fill(isHovered ? GCColor.hoverFill : Color.clear)
+                .fill(isHovered ? GCColor.rowHoverOpaque : Color.clear)
         )
+        .overlay(alignment: .trailing) {
+            floatingActionTray
+                .opacity(isHovered ? 1 : 0)
+                .allowsHitTesting(isHovered)
+        }
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .onHover { hovering in
-            isHovered = hovering
+            withAnimation(.easeInOut(duration: 0.12)) {
+                isHovered = hovering
+            }
         }
+        .gcPointingHandCursor()
+        .zIndex(isHovered ? 20 : 0)
     }
 
-    private func actionButton(symbol: String, helpText: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(GCColor.textSecondary)
-                .frame(width: GCSize.actionButton, height: GCSize.actionButton)
-                .background(
-                    RoundedRectangle(cornerRadius: GCRadius.sm, style: .continuous)
-                        .fill(GCColor.surfaceElevated)
+    private var floatingActionTray: some View {
+        HStack(spacing: 0) {
+            LinearGradient(
+                colors: [
+                    GCColor.rowHoverOpaque.opacity(0),
+                    GCColor.rowHoverOpaque.opacity(0.92),
+                    GCColor.rowHoverOpaque
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: 28)
+            .allowsHitTesting(false)
+
+            HStack(spacing: 2) {
+                GCHoverIconButton(
+                    systemImage: "checkmark",
+                    helpText: "읽음",
+                    size: GCSize.actionButton,
+                    iconSize: 11,
+                    hoverForeground: GCColor.accent,
+                    hoverBackground: GCColor.accentSoftBackground,
+                    tooltipPlacement: .topTrailing,
+                    action: onRead
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: GCRadius.sm, style: .continuous)
-                        .strokeBorder(GCColor.borderSubtle, lineWidth: 1)
+                GCHoverIconButton(
+                    systemImage: "tray.and.arrow.down",
+                    helpText: "보관",
+                    size: GCSize.actionButton,
+                    iconSize: 11,
+                    hoverForeground: GCColor.prOpen,
+                    hoverBackground: GCColor.prOpenSoftBackground,
+                    tooltipPlacement: .topTrailing,
+                    action: onDone
                 )
-                .shadow(color: GCColor.cardShadow, radius: 1.5, y: 1)
+                GCHoverIconButton(
+                    systemImage: "bell.slash",
+                    helpText: "스레드 음소거",
+                    size: GCSize.actionButton,
+                    iconSize: 11,
+                    hoverForeground: GCColor.danger,
+                    hoverBackground: GCColor.dangerSoftBackground,
+                    tooltipPlacement: .topTrailing,
+                    action: onIgnore
+                )
+            }
+            .padding(2.5)
+            .background(
+                RoundedRectangle(cornerRadius: GCRadius.md, style: .continuous)
+                    .fill(GCColor.surfaceElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: GCRadius.md, style: .continuous)
+                    .strokeBorder(GCColor.borderStrong, lineWidth: 1)
+            )
+            .shadow(color: GCColor.segmentedShadow, radius: 4, y: 1.5)
+            .padding(.trailing, GCSpacing.sm)
+            .background(
+                RoundedRectangle(cornerRadius: GCRadius.md, style: .continuous)
+                    .fill(GCColor.rowHoverOpaque)
+            )
         }
-        .buttonStyle(.plain)
-        .help(helpText)
+        .frame(maxHeight: .infinity)
     }
 
     private var relativeTimestamp: String {

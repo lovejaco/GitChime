@@ -47,5 +47,6 @@ struct FilterTabsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .gcPointingHandCursor()
     }
 }

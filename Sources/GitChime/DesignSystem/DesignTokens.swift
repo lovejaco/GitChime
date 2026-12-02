@@ -45,7 +45,8 @@ enum GCColor {
     static let surface = Color.gcHex(light: 0xFFFFFF, dark: 0x282A2F)
     static let surfaceElevated = Color.gcHex(light: 0xFFFFFF, dark: 0x32353C)
     static let subtleFill = Color.gcHex(light: 0x000000, lightAlpha: 0.045, dark: 0xFFFFFF, darkAlpha: 0.07)
-    static let hoverFill = Color.gcHex(light: 0x0969DA, lightAlpha: 0.065, dark: 0x58A6FF, darkAlpha: 0.12)
+    /// Opaque equivalent of `surface` + subtle blue hover tint for seamless floating-action fade scrims.
+    static let rowHoverOpaque = Color.gcHex(light: 0xEFF5FD, dark: 0x2E3948)
     static let segmentedTrack = Color.gcHex(light: 0x000000, lightAlpha: 0.065, dark: 0xFFFFFF, darkAlpha: 0.08)
     static let segmentedActive = Color.gcHex(light: 0xFFFFFF, dark: 0x3A3D45)
 
@@ -67,6 +68,7 @@ enum GCColor {
 
     // GitHub Primer Semantic Status
     static let prOpen = Color.gcHex(light: 0x1A7F37, dark: 0x3FB950)
+    static let prOpenSoftBackground = Color.gcHex(light: 0x1A7F37, lightAlpha: 0.12, dark: 0x3FB950, darkAlpha: 0.18)
     static let issue = Color.gcHex(light: 0x8250DF, dark: 0xA371F7)
     static let release = Color.gcHex(light: 0x0969DA, dark: 0x58A6FF)
     static let discussion = Color.gcHex(light: 0x0E8A78, dark: 0x2DD4BF)
@@ -76,10 +78,13 @@ enum GCColor {
     static let warning = Color.gcHex(light: 0xBF8700, dark: 0xD29922)
     static let warningSoftBackground = Color.gcHex(light: 0xBF8700, lightAlpha: 0.12, dark: 0xD29922, darkAlpha: 0.18)
 
-    // Shadows
+    // Shadows & Tooltips
     static let cardShadow = Color.gcHex(light: 0x000000, lightAlpha: 0.04, dark: 0x000000, darkAlpha: 0.22)
     static let segmentedShadow = Color.gcHex(light: 0x000000, lightAlpha: 0.10, dark: 0x000000, darkAlpha: 0.32)
     static let toastShadow = Color.gcHex(light: 0x000000, lightAlpha: 0.16, dark: 0x000000, darkAlpha: 0.45)
+    static let tooltipBackground = Color.gcHex(light: 0x1F2328, dark: 0x3A3D45)
+    static let tooltipForeground = Color.gcHex(light: 0xFFFFFF, dark: 0xF5F5F7)
+    static let tooltipBorder = Color.gcHex(light: 0xFFFFFF, lightAlpha: 0.10, dark: 0xFFFFFF, darkAlpha: 0.16)
 }
 
 // MARK: - Badge Semantic Tones
@@ -144,7 +149,6 @@ enum GCRadius {
     static let md: CGFloat = 8
     static let segmented: CGFloat = 9
     static let card: CGFloat = 11
-    static let pill: CGFloat = 999
 }
 
 enum GCTypography {
@@ -162,9 +166,6 @@ enum GCTypography {
 }
 
 enum GCSize {
-    static let popoverWidth: CGFloat = 390
-    static let popoverMinHeight: CGFloat = 360
-    static let popoverMaxHeight: CGFloat = 560
     static let appBadgeIcon: CGFloat = 28
     static let headerIconButton: CGFloat = 26
     static let actionButton: CGFloat = 24

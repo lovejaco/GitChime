@@ -22,7 +22,7 @@ struct SettingsView: View {
                     accountSection
                     pollingSection
                     systemSection
-                    hiddenReposSection
+                    RepositoryFilterSettingsSection(store: store)
                 }
                 .padding(GCSpacing.lg)
             }
@@ -52,8 +52,12 @@ struct SettingsView: View {
                         .font(GCTypography.rowTitle)
                 }
                 .foregroundStyle(GCColor.accent)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .gcPointingHandCursor()
 
             Spacer()
 
@@ -63,14 +67,18 @@ struct SettingsView: View {
 
             Spacer()
 
-            Color.clear.frame(width: 42, height: 1)
+            Color.clear.frame(width: 54, height: 1)
         }
-        .padding(.horizontal, GCSpacing.lg + 2)
-        .padding(.vertical, 11)
+        .padding(.leading, GCSpacing.md)
+        .padding(.trailing, GCSpacing.lg + 2)
+        .padding(.vertical, 7)
     }
 
     private var accountSection: some View {
-        GCSettingsSection(title: "GitHub 연결") {
+        GCSettingsSection(
+            title: "GitHub 연결",
+            infoText: "연결된 계정의 모든 조직·개인 레포 알림을 불러옵니다. 수신할 레포·조직 설정은 GitHub 알림 설정에서 확인해 주세요."
+        ) {
             VStack(spacing: 0) {
                 HStack(spacing: GCSpacing.md) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -179,6 +187,7 @@ struct SettingsView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .gcPointingHandCursor()
             }
         }
         .padding(2)
@@ -200,6 +209,7 @@ struct SettingsView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
+                        .gcPointingHandCursor()
                 }
                 .padding(.horizontal, GCSpacing.lg)
                 .padding(.vertical, 9)
@@ -231,6 +241,7 @@ struct SettingsView: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .disabled(!launchAtLoginService.isAvailable)
+                        .gcPointingHandCursor(launchAtLoginService.isAvailable)
                     }
 
                     if !launchAtLoginService.isAvailable {
@@ -245,45 +256,45 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, GCSpacing.lg)
                 .padding(.vertical, 9)
+
+                sectionDivider
+
+                HStack(spacing: GCSpacing.md) {
+                    let resolved = currentDisplayedPopoverSize
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("창 크기")
+                            .font(GCTypography.body)
+                            .foregroundStyle(GCColor.textPrimary)
+                        Text(
+                            store.settings.hasCustomPopoverSize
+                                ? "사용자 지정 (\(Int(resolved.width)) × \(Int(resolved.height))) · 가장자리 드래그로 조절"
+                                : "모니터 맞춤 자동 (\(Int(resolved.width)) × \(Int(resolved.height))) · 가장자리 드래그로 조절"
+                        )
+                        .font(GCTypography.meta)
+                        .foregroundStyle(GCColor.textSecondary)
+                    }
+                    Spacer()
+                    if store.settings.hasCustomPopoverSize {
+                        Button("자동 크기") {
+                            store.resetPopoverSize()
+                        }
+                        .buttonStyle(GCCompactActionButtonStyle(role: .neutral))
+                    }
+                }
+                .padding(.horizontal, GCSpacing.lg)
+                .padding(.vertical, 9)
             }
         }
     }
 
-    private var hiddenReposSection: some View {
-        GCSettingsSection(title: "숨긴 레포지토리") {
-            if store.settings.hiddenRepositories.isEmpty {
-                HStack {
-                    Text("숨긴 레포지토리가 없습니다.")
-                        .font(GCTypography.meta)
-                        .foregroundStyle(GCColor.textSecondary)
-                    Spacer()
-                }
-                .padding(.horizontal, GCSpacing.lg)
-                .padding(.vertical, 10)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(store.settings.hiddenRepositories.enumerated()), id: \.element) { index, repo in
-                        if index > 0 {
-                            sectionDivider
-                        }
-                        HStack(spacing: GCSpacing.md) {
-                            Text(repo)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(GCColor.textSecondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer()
-                            Button("숨김 해제") {
-                                store.unhideRepository(repo)
-                            }
-                            .buttonStyle(GCCompactActionButtonStyle(role: .neutral))
-                        }
-                        .padding(.horizontal, GCSpacing.lg)
-                        .padding(.vertical, GCSpacing.md)
-                    }
-                }
-            }
-        }
+    private var currentDisplayedPopoverSize: PopoverDimensions {
+        let visibleSize = GCScreenMetrics.fallbackVisibleSize()
+        return PopoverSizePolicy.resolvedSize(
+            customWidth: store.settings.customPopoverWidth,
+            customHeight: store.settings.customPopoverHeight,
+            visibleScreenWidth: visibleSize.map { Double($0.width) },
+            visibleScreenHeight: visibleSize.map { Double($0.height) }
+        )
     }
 
     private var footerBar: some View {
@@ -292,14 +303,21 @@ struct SettingsView: View {
                 .font(GCTypography.meta)
                 .foregroundStyle(GCColor.textSecondary)
             Spacer()
-            Button("GitChime 종료") {
+            Button {
                 NSApplication.shared.terminate(nil)
+            } label: {
+                Text("앱 종료")
+                    .font(GCTypography.control)
+                    .foregroundStyle(GCColor.textPrimary)
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 6)
+                    .contentShape(Rectangle())
             }
-            .font(GCTypography.control)
-            .foregroundStyle(GCColor.danger)
             .buttonStyle(.plain)
+            .gcPointingHandCursor()
         }
-        .padding(.horizontal, GCSpacing.lg + 2)
-        .padding(.vertical, 9)
+        .padding(.leading, GCSpacing.lg + 2)
+        .padding(.trailing, GCSpacing.lg + 6)
+        .padding(.vertical, 7)
     }
 }
