@@ -137,10 +137,16 @@ final class NotificationStoreTests: XCTestCase {
 
         store.hideRepository("org/noisy")
         XCTAssertEqual(store.unreadCount, 1)
-        XCTAssertEqual(store.repositoryGroups.map(\.repositoryFullName), ["org/important"])
+        XCTAssertEqual(store.subjectFilterCounts.reduce(0) { $0 + $1.count }, store.unreadCount)
+        XCTAssertEqual(store.repositoryGroups.map(\.repositoryFullName), ["org/important", "org/noisy"])
+        XCTAssertEqual(store.repositoryGroups.map(\.isMuted), [false, true])
+        XCTAssertTrue(store.collapsedRepositories.contains("org/noisy"))
 
-        store.unhideRepository("org/noisy")
+        store.toggleMuteRepository("org/noisy")
         XCTAssertEqual(store.unreadCount, 2)
+        XCTAssertEqual(store.subjectFilterCounts.reduce(0) { $0 + $1.count }, store.unreadCount)
+        XCTAssertEqual(store.repositoryGroups.map(\.isMuted), [false, false])
+        XCTAssertFalse(store.collapsedRepositories.contains("org/noisy"))
     }
 
     func testOpenNotificationOpensURLAndSupportsUndoBeforeReadCommit() async throws {
@@ -218,5 +224,306 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(sysNotifications.deliveredBatches.count, 1)
         XCTAssertEqual(sysNotifications.deliveredBatches[0].map(\.id), ["2"])
         XCTAssertEqual(store.effectivePollIntervalSeconds, 180)
+    }
+
+    func testSubjectFilterCountsAndFilteringAcrossTabs() async {
+        let prReview = TestFixtures.makeNotification(
+            id: "1",
+            reason: "review_requested",
+            subjectType: "PullRequest",
+            repoFullName: "org/app"
+        )
+        let issueComment = TestFixtures.makeNotification(
+            id: "2",
+            reason: "comment",
+            subjectType: "Issue",
+            repoFullName: "org/app"
+        )
+        let ciFail = TestFixtures.makeNotification(
+            id: "3",
+            reason: "ci_activity",
+            subjectType: "CheckSuite",
+            repoFullName: "org/app"
+        )
+
+        let api = MockGitHubAPIClient()
+        api.fetchResults = [.modified(notifications: [prReview, issueComment, ciFail], lastModified: nil, pollInterval: 60)]
+
+        let store = NotificationStore(
+            apiClient: api,
+            tokenStore: InMemoryTokenStore(token: "pat"),
+            settingsStore: InMemorySettingsStore(),
+            systemNotifications: MockSystemNotificationService(),
+            undoQueue: UndoActionQueue(delay: .milliseconds(50)),
+            openURL: { _ in }
+        )
+
+        await store.refreshNow(forceFullFetch: true)
+
+        XCTAssertEqual(
+            store.subjectFilterCounts,
+            [
+                SubjectFilterCount(filter: .pullRequest, count: 1),
+                SubjectFilterCount(filter: .issue, count: 1),
+                SubjectFilterCount(filter: .other, count: 1)
+            ]
+        )
+
+        store.selectedSubjectFilter = .issue
+        XCTAssertEqual(store.filteredNotifications.map(\.id), ["2"])
+
+        store.selectedTab = .mentionsAndReviews
+        XCTAssertTrue(store.filteredNotifications.isEmpty)
+        // Selected chip remains visible with 0 count so user can see why the list is empty.
+        XCTAssertEqual(
+            store.subjectFilterCounts,
+            [
+                SubjectFilterCount(filter: .pullRequest, count: 1),
+                SubjectFilterCount(filter: .issue, count: 0)
+            ]
+        )
+
+        store.clearActiveFilters()
+        XCTAssertEqual(store.selectedTab, .all)
+        XCTAssertNil(store.selectedSubjectFilter)
+        XCTAssertEqual(store.filteredNotifications.count, 3)
+    }
+
+    func testRepositoryFilterRuleAffectsVisibilityBannersAndToggleReset() async {
+        let initialPR = TestFixtures.makeNotification(
+            id: "1",
+            subjectType: "PullRequest",
+            repoFullName: "org/app"
+        )
+        let newPR = TestFixtures.makeNotification(
+            id: "2",
+            subjectType: "PullRequest",
+            repoFullName: "org/app"
+        )
+        let newIssue = TestFixtures.makeNotification(
+            id: "3",
+            subjectType: "Issue",
+            repoFullName: "org/app"
+        )
+
+        let api = MockGitHubAPIClient()
+        api.fetchResults = [
+            .modified(notifications: [initialPR], lastModified: "t1", pollInterval: 60),
+            .modified(notifications: [initialPR, newPR, newIssue], lastModified: "t2", pollInterval: 60)
+        ]
+
+        let sysNotifications = MockSystemNotificationService()
+        let settingsStore = InMemorySettingsStore()
+        let store = NotificationStore(
+            apiClient: api,
+            tokenStore: InMemoryTokenStore(token: "pat"),
+            settingsStore: settingsStore,
+            systemNotifications: sysNotifications,
+            undoQueue: UndoActionQueue(delay: .milliseconds(50)),
+            openURL: { _ in }
+        )
+
+        store.setAllowedSubjectFilters([.pullRequest], for: "org/app")
+        XCTAssertEqual(store.sortedRepositoryFilterEntries.map(\.repository), ["org/app"])
+
+        await store.refreshNow(forceFullFetch: false)
+        await store.refreshNow(forceFullFetch: false)
+
+        // Issue notification is filtered out from both visible list and macOS banner delivery.
+        XCTAssertEqual(store.unreadCount, 2)
+        XCTAssertEqual(store.filteredNotifications.map(\.id), ["1", "2"])
+        XCTAssertEqual(sysNotifications.deliveredBatches.count, 1)
+        XCTAssertEqual(sysNotifications.deliveredBatches[0].map(\.id), ["2"])
+
+        // Adding Issue via toggle exposes the previously filtered notification immediately.
+        store.toggleAllowedSubjectFilter(.issue, for: "org/app")
+        XCTAssertEqual(store.unreadCount, 3)
+
+        // Unchecking the last remaining allowed filter keeps repository registered with allow-all (`isDefault == true`).
+        store.setAllowedSubjectFilters([.pullRequest], for: "org/app")
+        store.toggleAllowedSubjectFilter(.pullRequest, for: "org/app")
+        XCTAssertTrue(store.settings.filterRule(for: "org/app")?.isDefault == true)
+        XCTAssertTrue(store.isRepositoryFilterRegistered("org/app"))
+        XCTAssertEqual(store.unreadCount, 3)
+
+        // Explicit reset removes custom rule and registration.
+        store.setAllowedSubjectFilters([.issue], for: "org/app")
+        XCTAssertEqual(store.unreadCount, 1)
+        store.resetRepositoryFilter(for: "org/app")
+        XCTAssertNil(store.settings.filterRule(for: "org/app"))
+        XCTAssertEqual(store.unreadCount, 3)
+        XCTAssertTrue(store.sortedRepositoryFilterEntries.isEmpty)
+    }
+
+    func testKnownAndFilterableCandidateRepositories() async {
+        let n1 = TestFixtures.makeNotification(id: "1", repoFullName: "org/beta")
+        let n2 = TestFixtures.makeNotification(id: "2", repoFullName: "org/alpha")
+
+        let api = MockGitHubAPIClient()
+        api.fetchResults = [.modified(notifications: [n1, n2], lastModified: nil, pollInterval: 60)]
+
+        let store = NotificationStore(
+            apiClient: api,
+            tokenStore: InMemoryTokenStore(token: "pat"),
+            settingsStore: InMemorySettingsStore(
+                settings: AppSettings(hiddenRepositories: ["org/gamma"])
+            ),
+            systemNotifications: MockSystemNotificationService(),
+            undoQueue: UndoActionQueue(delay: .milliseconds(50)),
+            openURL: { _ in }
+        )
+
+        await store.refreshNow(forceFullFetch: true)
+        XCTAssertEqual(store.knownRepositories, ["org/alpha", "org/beta", "org/gamma"])
+        XCTAssertEqual(store.filterableCandidateRepositories, ["org/alpha", "org/beta", "org/gamma"])
+
+        store.setAllowedSubjectFilters([.pullRequest], for: "org/beta")
+        XCTAssertEqual(store.filterableCandidateRepositories, ["org/alpha", "org/gamma"])
+    }
+
+    func testOnlyShowFilteredRepositoriesModeAndAutoResetWhenEmpty() async {
+        let appPR = TestFixtures.makeNotification(id: "1", subjectType: "PullRequest", repoFullName: "org/app")
+        let appIssue = TestFixtures.makeNotification(id: "2", subjectType: "Issue", repoFullName: "org/app")
+        let otherPR = TestFixtures.makeNotification(id: "3", subjectType: "PullRequest", repoFullName: "org/other")
+
+        let api = MockGitHubAPIClient()
+        api.fetchResults = [
+            .modified(notifications: [appPR, appIssue, otherPR], lastModified: "t1", pollInterval: 60),
+            .modified(
+                notifications: [
+                    appPR,
+                    appIssue,
+                    otherPR,
+                    TestFixtures.makeNotification(id: "4", subjectType: "PullRequest", repoFullName: "org/other"),
+                    TestFixtures.makeNotification(id: "5", subjectType: "PullRequest", repoFullName: "org/app")
+                ],
+                lastModified: "t2",
+                pollInterval: 60
+            )
+        ]
+
+        let sysNotifications = MockSystemNotificationService()
+        let store = NotificationStore(
+            apiClient: api,
+            tokenStore: InMemoryTokenStore(token: "pat"),
+            settingsStore: InMemorySettingsStore(),
+            systemNotifications: sysNotifications,
+            undoQueue: UndoActionQueue(delay: .milliseconds(50)),
+            openURL: { _ in }
+        )
+
+        store.setAllowedSubjectFilters([.pullRequest], for: "org/app")
+        await store.refreshNow(forceFullFetch: false)
+
+        // Default OFF: shows org/app (PR only) + org/other (all).
+        XCTAssertEqual(store.unreadCount, 2)
+        XCTAssertEqual(Set(store.repositoryGroups.map(\.repositoryFullName)), ["org/app", "org/other"])
+
+        // Turn ON whitelist mode: only registered repo org/app (PR) remains across list, counts, chips, and banners.
+        store.settings.onlyShowFilteredRepositories = true
+        XCTAssertEqual(store.unreadCount, 1)
+        XCTAssertEqual(store.repositoryGroups.map(\.repositoryFullName), ["org/app"])
+        XCTAssertEqual(store.subjectFilterCounts, [SubjectFilterCount(filter: .pullRequest, count: 1)])
+
+        await store.refreshNow(forceFullFetch: false)
+        XCTAssertEqual(sysNotifications.deliveredBatches.count, 1)
+        XCTAssertEqual(sysNotifications.deliveredBatches[0].map(\.id), ["5"])
+
+        // Removing the last registered repo automatically turns whitelist mode OFF so the list is never stranded empty.
+        store.resetRepositoryFilter(for: "org/app")
+        XCTAssertFalse(store.settings.onlyShowFilteredRepositories)
+        XCTAssertEqual(store.unreadCount, 5)
+    }
+
+    func testWhitelistKeepsRepositoryWhenAllTypesAllowedOrLastTypeUnchecked() async {
+        // H1 regression: enabling all 6 types or unchecking the last type must NOT drop registration in whitelist mode.
+        let aPR = TestFixtures.makeNotification(id: "1", subjectType: "PullRequest", repoFullName: "org/a")
+        let aIssue = TestFixtures.makeNotification(id: "2", subjectType: "Issue", repoFullName: "org/a")
+        let bPR = TestFixtures.makeNotification(id: "3", subjectType: "PullRequest", repoFullName: "org/b")
+        let newAPR = TestFixtures.makeNotification(id: "4", subjectType: "PullRequest", repoFullName: "org/a")
+
+        let api = MockGitHubAPIClient()
+        api.fetchResults = [
+            .modified(notifications: [aPR, aIssue, bPR], lastModified: "t1", pollInterval: 60),
+            .modified(notifications: [aPR, aIssue, bPR, newAPR], lastModified: "t2", pollInterval: 60)
+        ]
+
+        let sysNotifications = MockSystemNotificationService()
+        let store = NotificationStore(
+            apiClient: api,
+            tokenStore: InMemoryTokenStore(token: "pat"),
+            settingsStore: InMemorySettingsStore(),
+            systemNotifications: sysNotifications,
+            undoQueue: UndoActionQueue(delay: .milliseconds(50)),
+            openURL: { _ in }
+        )
+
+        let fiveTypes = Set(NotificationSubjectFilter.allCases).subtracting([.other])
+        store.setAllowedSubjectFilters(fiveTypes, for: "org/a")
+        store.setAllowedSubjectFilters([.pullRequest], for: "org/b")
+        store.settings.onlyShowFilteredRepositories = true
+
+        await store.refreshNow(forceFullFetch: false)
+        XCTAssertEqual(store.unreadCount, 3)
+
+        // Enabling the 6th type (all types allowed) keeps org/a registered and visible.
+        store.toggleAllowedSubjectFilter(.other, for: "org/a")
+        XCTAssertTrue(store.isRepositoryFilterRegistered("org/a"))
+        XCTAssertTrue(store.settings.filterRule(for: "org/a")?.isDefault == true)
+        XCTAssertEqual(store.unreadCount, 3)
+
+        // New PR on org/a still triggers banner delivery.
+        await store.refreshNow(forceFullFetch: false)
+        XCTAssertEqual(sysNotifications.deliveredBatches.count, 1)
+        XCTAssertEqual(sysNotifications.deliveredBatches[0].map(\.id), ["4"])
+
+        // Unchecking the last remaining type on org/b resets org/b to allow-all while keeping registration.
+        store.toggleAllowedSubjectFilter(.pullRequest, for: "org/b")
+        XCTAssertTrue(store.isRepositoryFilterRegistered("org/b"))
+        XCTAssertTrue(store.settings.onlyShowFilteredRepositories)
+        XCTAssertEqual(store.unreadCount, 4)
+    }
+
+    func testCaseInsensitiveManualRepositoryRegistrationAndMutedChipConsistency() async {
+        // M1 & M2 regression.
+        let appPR = TestFixtures.makeNotification(id: "1", subjectType: "PullRequest", repoFullName: "org/app")
+        let mutedIssue = TestFixtures.makeNotification(id: "2", subjectType: "Issue", repoFullName: "org/muted")
+
+        let api = MockGitHubAPIClient()
+        api.fetchResults = [.modified(notifications: [appPR, mutedIssue], lastModified: nil, pollInterval: 60)]
+
+        let store = NotificationStore(
+            apiClient: api,
+            tokenStore: InMemoryTokenStore(token: "pat"),
+            settingsStore: InMemorySettingsStore(),
+            systemNotifications: MockSystemNotificationService(),
+            undoQueue: UndoActionQueue(delay: .milliseconds(50)),
+            openURL: { _ in }
+        )
+
+        // Register with different casing before fetch.
+        store.setAllowedSubjectFilters([.pullRequest], for: "Org/App")
+        await store.refreshNow(forceFullFetch: true)
+
+        XCTAssertEqual(store.knownRepositories, ["org/app", "org/muted"])
+        XCTAssertEqual(store.sortedRepositoryFilterEntries.map(\.repository), ["org/app"])
+
+        store.hideRepository("org/muted")
+        // Selecting Issue chip excludes muted repo so displayed count matches chip count (0).
+        store.selectedSubjectFilter = .issue
+        XCTAssertTrue(store.filteredNotifications.isEmpty)
+        XCTAssertEqual(
+            store.subjectFilterCounts,
+            [
+                SubjectFilterCount(filter: .pullRequest, count: 1),
+                SubjectFilterCount(filter: .issue, count: 0)
+            ]
+        )
+
+        // Whitelist ON with mixed-case manual registration still matches org/app.
+        store.selectedSubjectFilter = nil
+        store.settings.onlyShowFilteredRepositories = true
+        XCTAssertEqual(store.unreadCount, 1)
+        XCTAssertEqual(store.hiddenByRepositoryFiltersCount, 1)
     }
 }

@@ -19,6 +19,7 @@ public final class NotificationStore: ObservableObject {
         }
     }
     @Published public var selectedTab: NotificationFilterTab = .all
+    @Published public var selectedSubjectFilter: NotificationSubjectFilter? = nil
     @Published public private(set) var collapsedRepositories: Set<String> = []
     @Published public private(set) var hasToken: Bool = false
     @Published public private(set) var username: String?
@@ -65,6 +66,9 @@ public final class NotificationStore: ObservableObject {
         self.undoQueue = resolvedUndoQueue
         self.openURL = resolvedOpenURL
         self.settings = settingsStore.load()
+        self.collapsedRepositories = Set(
+            self.settings.hiddenRepositories.map(NotificationFilterEngine.normalizedRepositoryKey)
+        )
 
         if let storedToken = try? tokenStore.loadToken(), !storedToken.isEmpty {
             self.token = storedToken
@@ -94,14 +98,31 @@ public final class NotificationStore: ObservableObject {
         max(settings.pollingInterval.rawValue, serverPollInterval ?? 60)
     }
 
+    public var currentFilterCriteria: NotificationFilterCriteria {
+        NotificationFilterCriteria(
+            tab: selectedTab,
+            subjectFilter: selectedSubjectFilter
+        )
+    }
+
+    /// Active (non-muted) unread notifications used for badge counts and banner alerts.
     public var visibleNotifications: [GitHubNotification] {
-        let hidden = Set(settings.hiddenRepositories)
-        let suppressed = undoQueue.suppressedIDs
-        return notifications.filter { notification in
-            notification.unread
-            && !hidden.contains(notification.repository.fullName)
-            && !suppressed.contains(notification.id)
-        }
+        NotificationFilterEngine.visibleNotifications(
+            from: notifications,
+            settings: settings,
+            suppressedIDs: undoQueue.suppressedIDs,
+            includeMutedRepositories: false
+        )
+    }
+
+    /// All displayable unread notifications including muted repositories (kept visible inline so users can unmute).
+    public var displayableNotifications: [GitHubNotification] {
+        NotificationFilterEngine.visibleNotifications(
+            from: notifications,
+            settings: settings,
+            suppressedIDs: undoQueue.suppressedIDs,
+            includeMutedRepositories: true
+        )
     }
 
     public var unreadCount: Int {
@@ -112,30 +133,113 @@ public final class NotificationStore: ObservableObject {
         visibleNotifications.filter { $0.notificationReason.isDirectAttention }.count
     }
 
+    public var tabFilteredNotifications: [GitHubNotification] {
+        NotificationFilterEngine.filter(
+            visibleNotifications,
+            criteria: NotificationFilterCriteria(tab: selectedTab, subjectFilter: nil)
+        )
+    }
+
+    public var subjectFilterCounts: [SubjectFilterCount] {
+        NotificationFilterEngine.subjectFilterCounts(
+            in: tabFilteredNotifications,
+            selectedFilter: selectedSubjectFilter
+        )
+    }
+
     public var filteredNotifications: [GitHubNotification] {
-        switch selectedTab {
-        case .all:
-            return visibleNotifications
-        case .mentionsAndReviews:
-            return visibleNotifications.filter { $0.notificationReason.isDirectAttention }
+        // When a specific type chip is selected, filter only active (non-muted) notifications
+        // so displayed items match the chip counts (M2). On the default All chip, muted repos
+        // stay visible at the bottom so users can unmute inline.
+        let source = (selectedSubjectFilter == nil) ? displayableNotifications : visibleNotifications
+        return NotificationFilterEngine.filter(
+            source,
+            criteria: currentFilterCriteria
+        )
+    }
+
+    public var hiddenByRepositoryFiltersCount: Int {
+        let suppressed = undoQueue.suppressedIDs
+        let totalUnread = notifications.filter { $0.unread && !suppressed.contains($0.id) }.count
+        return max(0, totalUnread - displayableNotifications.count)
+    }
+
+    public var sortedRepositoryFilterEntries: [(key: String, repository: String, rule: RepositoryFilterRule)] {
+        let liveNamesByKey = Dictionary(
+            notifications.map {
+                (
+                    NotificationFilterEngine.normalizedRepositoryKey($0.repository.fullName),
+                    $0.repository.fullName
+                )
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        return NotificationFilterEngine.normalizedRepositoryFilterMap(from: settings.repositoryFilters)
+            .map { key, rule in
+                let display = liveNamesByKey[key] ?? rule.displayName ?? key
+                return (key: key, repository: display, rule: rule)
+            }
+            .sorted { $0.key < $1.key }
+    }
+
+    public var knownRepositories: [String] {
+        var displayByKey: [String: String] = [:]
+        for repo in settings.hiddenRepositories {
+            let key = NotificationFilterEngine.normalizedRepositoryKey(repo)
+            if !key.isEmpty { displayByKey[key] = repo }
+        }
+        for (rawKey, rule) in settings.repositoryFilters {
+            let key = NotificationFilterEngine.normalizedRepositoryKey(rawKey)
+            if !key.isEmpty {
+                displayByKey[key] = rule.displayName ?? rawKey
+            }
+        }
+        // Live notification repository names take precedence for canonical casing.
+        for notification in notifications {
+            let name = notification.repository.fullName
+            let key = NotificationFilterEngine.normalizedRepositoryKey(name)
+            if !key.isEmpty { displayByKey[key] = name }
+        }
+        return displayByKey
+            .sorted { $0.key < $1.key }
+            .map(\.value)
+    }
+
+    public var filterableCandidateRepositories: [String] {
+        let configuredKeys = Set(sortedRepositoryFilterEntries.map(\.key))
+        return knownRepositories.filter {
+            !configuredKeys.contains(NotificationFilterEngine.normalizedRepositoryKey($0))
         }
     }
 
     public var repositoryGroups: [RepositoryGroup] {
-        let grouped = Dictionary(grouping: filteredNotifications) { $0.repository.fullName }
-        return grouped.compactMap { fullName, items in
+        let mutedKeys = Set(settings.hiddenRepositories.map(NotificationFilterEngine.normalizedRepositoryKey))
+        let grouped = Dictionary(grouping: filteredNotifications) {
+            NotificationFilterEngine.normalizedRepositoryKey($0.repository.fullName)
+        }
+        return grouped.compactMap { repoKey, items in
             let sortedItems = items.sorted { $0.updatedAt > $1.updatedAt }
             guard let first = sortedItems.first else { return nil }
             return RepositoryGroup(
-                id: fullName,
-                repositoryFullName: fullName,
+                id: repoKey,
+                repositoryFullName: first.repository.fullName,
                 repositoryHtmlUrl: first.repository.htmlUrl,
                 isPrivate: first.repository.isPrivate,
+                isMuted: mutedKeys.contains(repoKey),
                 notifications: sortedItems,
                 latestUpdatedAt: first.updatedAt
             )
         }
-        .sorted { $0.latestUpdatedAt > $1.latestUpdatedAt }
+        .sorted { lhs, rhs in
+            if lhs.isMuted != rhs.isMuted {
+                return !lhs.isMuted
+            }
+            if lhs.latestUpdatedAt != rhs.latestUpdatedAt {
+                return lhs.latestUpdatedAt > rhs.latestUpdatedAt
+            }
+            return lhs.id < rhs.id
+        }
     }
 
     // MARK: - Lifecycle & Polling
@@ -387,21 +491,118 @@ public final class NotificationStore: ObservableObject {
         )
     }
 
+    public func isRepositoryMuted(_ fullName: String) -> Bool {
+        let key = NotificationFilterEngine.normalizedRepositoryKey(fullName)
+        return settings.hiddenRepositories.contains {
+            NotificationFilterEngine.normalizedRepositoryKey($0) == key
+        }
+    }
+
+    public func toggleMuteRepository(_ fullName: String) {
+        if isRepositoryMuted(fullName) {
+            unhideRepository(fullName)
+        } else {
+            hideRepository(fullName)
+        }
+    }
+
     public func hideRepository(_ fullName: String) {
-        guard !settings.hiddenRepositories.contains(fullName) else { return }
-        settings.hiddenRepositories.append(fullName)
+        let key = NotificationFilterEngine.normalizedRepositoryKey(fullName)
+        guard !isRepositoryMuted(fullName) else { return }
+        settings.hiddenRepositories.append(fullName.trimmingCharacters(in: .whitespacesAndNewlines))
         settings.hiddenRepositories.sort()
+        collapsedRepositories.insert(key)
     }
 
     public func unhideRepository(_ fullName: String) {
-        settings.hiddenRepositories.removeAll { $0 == fullName }
+        let key = NotificationFilterEngine.normalizedRepositoryKey(fullName)
+        settings.hiddenRepositories.removeAll {
+            NotificationFilterEngine.normalizedRepositoryKey($0) == key
+        }
+        collapsedRepositories.remove(key)
     }
 
-    public func toggleCollapseRepository(_ fullName: String) {
-        if collapsedRepositories.contains(fullName) {
-            collapsedRepositories.remove(fullName)
+    /// Sets allowed subject types for a repository.
+    /// Keeps the repository registered even when all types are allowed (`filters == nil`),
+    /// so whitelist mode never silently drops a repository whose types are broadened (H1).
+    public func setAllowedSubjectFilters(
+        _ filters: Set<NotificationSubjectFilter>?,
+        for repositoryFullName: String
+    ) {
+        let trimmed = repositoryFullName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = NotificationFilterEngine.normalizedRepositoryKey(trimmed)
+        guard !key.isEmpty else { return }
+
+        let existingDisplay = settings.repositoryFilters[key]?.displayName
+        let canonicalDisplay = canonicalRepositoryDisplayName(for: key) ?? existingDisplay ?? trimmed
+        let rule = RepositoryFilterRule(
+            allowedSubjectFilters: filters,
+            displayName: canonicalDisplay
+        ).normalized()
+
+        settings.repositoryFilters[key] = rule
+    }
+
+    public func toggleAllowedSubjectFilter(
+        _ filter: NotificationSubjectFilter,
+        for repositoryFullName: String
+    ) {
+        var current = settings.filterRule(for: repositoryFullName)?.allowedSubjectFilters
+            ?? Set(NotificationSubjectFilter.allCases)
+
+        if current.contains(filter) {
+            current.remove(filter)
         } else {
-            collapsedRepositories.insert(fullName)
+            current.insert(filter)
+        }
+
+        // Empty or full selection both normalize to allow-all (`nil`) while keeping registration intact.
+        if current.isEmpty || current == Set(NotificationSubjectFilter.allCases) {
+            setAllowedSubjectFilters(nil, for: repositoryFullName)
+        } else {
+            setAllowedSubjectFilters(current, for: repositoryFullName)
+        }
+    }
+
+    public func resetRepositoryFilter(for repositoryFullName: String) {
+        let key = NotificationFilterEngine.normalizedRepositoryKey(repositoryFullName)
+        settings.repositoryFilters.removeValue(forKey: key)
+        disableWhitelistModeIfNoFiltersRemain()
+    }
+
+    public func isRepositoryFilterRegistered(_ repositoryFullName: String) -> Bool {
+        let key = NotificationFilterEngine.normalizedRepositoryKey(repositoryFullName)
+        return settings.repositoryFilters[key] != nil
+    }
+
+    private func canonicalRepositoryDisplayName(for normalizedKey: String) -> String? {
+        notifications.first {
+            NotificationFilterEngine.normalizedRepositoryKey($0.repository.fullName) == normalizedKey
+        }?.repository.fullName
+    }
+
+    private func disableWhitelistModeIfNoFiltersRemain() {
+        if sortedRepositoryFilterEntries.isEmpty && settings.onlyShowFilteredRepositories {
+            settings.onlyShowFilteredRepositories = false
+        }
+    }
+
+    public func clearActiveFilters() {
+        selectedTab = .all
+        selectedSubjectFilter = nil
+    }
+
+    public func resetPopoverSize() {
+        settings.customPopoverWidth = nil
+        settings.customPopoverHeight = nil
+    }
+
+    public func toggleCollapseRepository(_ idOrFullName: String) {
+        let key = NotificationFilterEngine.normalizedRepositoryKey(idOrFullName)
+        if collapsedRepositories.contains(key) {
+            collapsedRepositories.remove(key)
+        } else {
+            collapsedRepositories.insert(key)
         }
     }
 
@@ -432,14 +633,13 @@ public final class NotificationStore: ObservableObject {
             return []
         }
 
-        let hidden = Set(settings.hiddenRepositories)
-        let suppressed = undoQueue.suppressedIDs
+        let visibleCandidates = NotificationFilterEngine.visibleNotifications(
+            from: unreadFetched,
+            settings: settings,
+            suppressedIDs: undoQueue.suppressedIDs
+        )
 
-        return unreadFetched.filter { item in
-            guard !hidden.contains(item.repository.fullName),
-                  !suppressed.contains(item.id) else {
-                return false
-            }
+        return visibleCandidates.filter { item in
             guard let previousDate = knownUpdatedAtByID[item.id] else {
                 return true
             }

@@ -224,6 +224,7 @@ public struct RepositoryGroup: Identifiable, Equatable, Sendable {
     public let repositoryFullName: String
     public let repositoryHtmlUrl: String
     public let isPrivate: Bool
+    public let isMuted: Bool
     public let notifications: [GitHubNotification]
     public let latestUpdatedAt: Date
 
@@ -232,6 +233,7 @@ public struct RepositoryGroup: Identifiable, Equatable, Sendable {
         repositoryFullName: String,
         repositoryHtmlUrl: String,
         isPrivate: Bool,
+        isMuted: Bool = false,
         notifications: [GitHubNotification],
         latestUpdatedAt: Date
     ) {
@@ -239,6 +241,7 @@ public struct RepositoryGroup: Identifiable, Equatable, Sendable {
         self.repositoryFullName = repositoryFullName
         self.repositoryHtmlUrl = repositoryHtmlUrl
         self.isPrivate = isPrivate
+        self.isMuted = isMuted
         self.notifications = notifications
         self.latestUpdatedAt = latestUpdatedAt
     }
