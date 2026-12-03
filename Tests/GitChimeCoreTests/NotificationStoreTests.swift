@@ -526,4 +526,32 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(store.unreadCount, 1)
         XCTAssertEqual(store.hiddenByRepositoryFiltersCount, 1)
     }
+
+    func testOpenNotificationSkipsAutoReadWhenMarkAsReadOnOpenIsDisabled() async throws {
+        let item = TestFixtures.makeNotification(id: "42", repoFullName: "org/app")
+        let api = MockGitHubAPIClient()
+        api.fetchResults = [.modified(notifications: [item], lastModified: nil, pollInterval: 60)]
+
+        var openedURLs: [URL] = []
+        let store = NotificationStore(
+            apiClient: api,
+            tokenStore: InMemoryTokenStore(token: "pat"),
+            settingsStore: InMemorySettingsStore(settings: AppSettings(markAsReadOnOpen: false)),
+            systemNotifications: MockSystemNotificationService(),
+            undoQueue: UndoActionQueue(delay: .milliseconds(50)),
+            openURL: { openedURLs.append($0) }
+        )
+
+        await store.refreshNow(forceFullFetch: true)
+        store.openNotification(item)
+
+        XCTAssertEqual(openedURLs.count, 1)
+        XCTAssertNil(store.pendingToast)
+        XCTAssertEqual(store.unreadCount, 1)
+        XCTAssertEqual(store.filteredNotifications.map(\.id), ["42"])
+
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(api.readThreadIDs.isEmpty)
+        XCTAssertEqual(store.unreadCount, 1)
+    }
 }

@@ -216,6 +216,22 @@ struct SettingsView: View {
 
                 sectionDivider
 
+                HStack(spacing: GCSpacing.md) {
+                    Text("클릭 시 자동 읽음 처리")
+                        .font(GCTypography.body)
+                        .foregroundStyle(GCColor.textPrimary)
+                    Spacer()
+                    Toggle("", isOn: $store.settings.markAsReadOnOpen)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .gcPointingHandCursor()
+                }
+                .padding(.horizontal, GCSpacing.lg)
+                .padding(.vertical, 9)
+
+                sectionDivider
+
                 VStack(alignment: .leading, spacing: GCSpacing.xs) {
                     HStack(spacing: GCSpacing.md) {
                         Text("로그인 시 자동 실행")

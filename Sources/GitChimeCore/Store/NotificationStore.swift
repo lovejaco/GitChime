@@ -402,7 +402,9 @@ public final class NotificationStore: ObservableObject {
     public func openNotification(_ notification: GitHubNotification) {
         let url = NotificationURLResolver.resolveURL(for: notification)
         openURL(url)
-        markAsRead(notification)
+        if settings.markAsReadOnOpen {
+            markAsRead(notification)
+        }
     }
 
     public func openRepository(_ htmlUrlString: String) {
@@ -618,7 +620,8 @@ public final class NotificationStore: ObservableObject {
 
     private func handleSystemNotificationOpen(url: URL, threadID: String?) {
         openURL(url)
-        if let threadID,
+        if settings.markAsReadOnOpen,
+           let threadID,
            let target = notifications.first(where: { $0.id == threadID }) {
             markAsRead(target)
         }

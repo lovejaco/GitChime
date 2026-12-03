@@ -207,6 +207,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
 
     public var pollingInterval: PollingIntervalOption
     public var systemNotificationsEnabled: Bool
+    public var markAsReadOnOpen: Bool
     public var hiddenRepositories: [String]
     public var isPaused: Bool
     public var repositoryFilters: [String: RepositoryFilterRule]
@@ -217,6 +218,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
     public init(
         pollingInterval: PollingIntervalOption = .oneMinute,
         systemNotificationsEnabled: Bool = true,
+        markAsReadOnOpen: Bool = true,
         hiddenRepositories: [String] = [],
         isPaused: Bool = false,
         repositoryFilters: [String: RepositoryFilterRule] = [:],
@@ -226,6 +228,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
     ) {
         self.pollingInterval = pollingInterval
         self.systemNotificationsEnabled = systemNotificationsEnabled
+        self.markAsReadOnOpen = markAsReadOnOpen
         self.hiddenRepositories = hiddenRepositories
         self.isPaused = isPaused
         self.repositoryFilters = NotificationFilterEngine.normalizedRepositoryFilterMap(from: repositoryFilters)
@@ -289,6 +292,7 @@ public final class UserDefaultsSettingsStore: SettingsStoreProtocol, @unchecked 
 
     private var pollingIntervalKey: String { "\(keyPrefix)pollingInterval" }
     private var systemNotificationsKey: String { "\(keyPrefix)systemNotificationsEnabled" }
+    private var markAsReadOnOpenKey: String { "\(keyPrefix)markAsReadOnOpen" }
     private var hiddenRepositoriesKey: String { "\(keyPrefix)hiddenRepositories" }
     private var isPausedKey: String { "\(keyPrefix)isPaused" }
     private var repositoryFiltersKey: String { "\(keyPrefix)repositoryFilters" }
@@ -315,6 +319,13 @@ public final class UserDefaultsSettingsStore: SettingsStoreProtocol, @unchecked 
             systemNotificationsEnabled = defaults.bool(forKey: systemNotificationsKey)
         }
 
+        let markAsReadOnOpen: Bool
+        if defaults.object(forKey: markAsReadOnOpenKey) == nil {
+            markAsReadOnOpen = true
+        } else {
+            markAsReadOnOpen = defaults.bool(forKey: markAsReadOnOpenKey)
+        }
+
         let hiddenRepositories = defaults.stringArray(forKey: hiddenRepositoriesKey) ?? []
         let isPaused = defaults.bool(forKey: isPausedKey)
 
@@ -337,6 +348,7 @@ public final class UserDefaultsSettingsStore: SettingsStoreProtocol, @unchecked 
         return AppSettings(
             pollingInterval: pollingInterval,
             systemNotificationsEnabled: systemNotificationsEnabled,
+            markAsReadOnOpen: markAsReadOnOpen,
             hiddenRepositories: hiddenRepositories,
             isPaused: isPaused,
             repositoryFilters: repositoryFilters,
@@ -349,6 +361,7 @@ public final class UserDefaultsSettingsStore: SettingsStoreProtocol, @unchecked 
     public func save(_ settings: AppSettings) {
         defaults.set(settings.pollingInterval.rawValue, forKey: pollingIntervalKey)
         defaults.set(settings.systemNotificationsEnabled, forKey: systemNotificationsKey)
+        defaults.set(settings.markAsReadOnOpen, forKey: markAsReadOnOpenKey)
         defaults.set(settings.hiddenRepositories, forKey: hiddenRepositoriesKey)
         defaults.set(settings.isPaused, forKey: isPausedKey)
 

@@ -262,5 +262,12 @@ final class NotificationFilterEngineTests: XCTestCase {
 
         store.save(AppSettings(customPopoverWidth: nil, customPopoverHeight: nil))
         XCTAssertFalse(store.load().hasCustomPopoverSize)
+
+        // markAsReadOnOpen defaults to true when absent, and persists false.
+        XCTAssertTrue(store.load().markAsReadOnOpen)
+        store.save(AppSettings(markAsReadOnOpen: false))
+        XCTAssertFalse(store.load().markAsReadOnOpen)
+        store.save(AppSettings(markAsReadOnOpen: true))
+        XCTAssertTrue(store.load().markAsReadOnOpen)
     }
 }
