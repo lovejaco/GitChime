@@ -7,7 +7,15 @@ GitChime의 주요 변경 이력을 날짜별로 정리합니다.
 ### 2026-12-03
 
 #### 추가 (Added)
+- **멘션·댓글 알림 코멘트 위치 바로 이동** (`NotificationURLResolver`, `GitHubAPIClient`, `NotificationStore`):
+  - `mention` / `team_mention` / `comment` 사유 알림에서 `latest_comment_url`을 웹 앵커(`#issuecomment-`, `#discussion_r`, `#pullrequestreview-`, `#commitcomment-`, `#discussioncomment-`)로 변환해 해당 코멘트 위치로 바로 이동 (`b049e78`)
+  - `latest_comment_url`이 누락되거나 본문 URL과 동일한 PR·Issue 알림은 GraphQL 배치 조회로 백그라운드 프리페치·캐시하며, 알림 사유에 따라 `@username` 멘션·`@owner/team` 팀 멘션·최신 코멘트를 우선 선택하고 macOS 배너 클릭에도 반영 (`b049e78`)
+- **토큰 `repo` 스코프 안내 및 상태 표시** (`OnboardingView`, `SettingsView`, `TokenValidationResult`):
+  - 온보딩 및 설정의 토큰 발급 링크에 `notifications,repo` 스코프 프리셋을 적용하고, 설정 화면에서 토큰 검증 오류 메시지 및 `repo` 권한 보유 여부(`hasRepoScope`) 상태 표시 (`b049e78`)
 - **클릭 시 자동 읽음 처리 설정 토글** (`Settings` > `시스템 연동`): 기본값은 켜짐이며, 끄면 알림 항목 또는 macOS 배너 클릭 시 브라우저로 열기만 하고 목록에서 자동 제거하지 않음 (`05b2ee5`)
+
+#### 변경 (Changed)
+- **레포별 이벤트 타입 필터 4종 정리** (`NotificationSubjectFilter.repositoryFilterCases`, `RepositoryFilterSettingsSection`, `RepositoryGroupView`): 레포별 필터 선택지를 `PR`, `Issue`, `Release`, `Discussion` 4종으로 단순화하고, 기존 저장 규칙의 `commit`·`other` 및 퇴역 값(`ci`, `security`, `invitation`)은 안전하게 정규화 (`b049e78`)
 
 ### 2026-12-02
 
