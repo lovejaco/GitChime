@@ -150,7 +150,7 @@ struct RepositoryGroupView: View {
 
                         Divider()
 
-                        ForEach(NotificationSubjectFilter.allCases) { filter in
+                        ForEach(NotificationSubjectFilter.repositoryFilterCases) { filter in
                             Button {
                                 onToggleAllowedSubjectFilter(filter)
                             } label: {

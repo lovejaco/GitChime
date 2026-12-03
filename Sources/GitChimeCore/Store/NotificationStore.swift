@@ -23,6 +23,7 @@ public final class NotificationStore: ObservableObject {
     @Published public private(set) var collapsedRepositories: Set<String> = []
     @Published public private(set) var hasToken: Bool = false
     @Published public private(set) var username: String?
+    @Published public private(set) var hasRepoScope: Bool?
     @Published public private(set) var isLoading: Bool = false
     @Published public private(set) var isValidatingToken: Bool = false
     @Published public private(set) var lastSyncedAt: Date?
@@ -38,11 +39,21 @@ public final class NotificationStore: ObservableObject {
     private let systemNotifications: any SystemNotificationServiceProtocol
     private let openURL: @MainActor (URL) -> Void
 
+    private struct ResolvedCommentCacheKey: Hashable {
+        let notificationID: String
+        let updatedAt: Date
+    }
+
     private var token: String?
+    private var tokenGeneration: UInt64 = 0
     private var lastModifiedHeader: String?
     private var hasCompletedInitialFetch = false
     private var knownUpdatedAtByID: [String: Date] = [:]
+    private var resolvedCommentURLCache: [ResolvedCommentCacheKey: URL] = [:]
+    private var attemptedCommentLookupKeys: Set<ResolvedCommentCacheKey> = []
     private var pollingTask: Task<Void, Never>?
+    private var tokenMetadataTask: Task<Void, Never>?
+    private var commentPrefetchTask: Task<Void, Never>?
     private var undoCancellable: AnyCancellable?
 
     public init(
@@ -86,6 +97,8 @@ public final class NotificationStore: ObservableObject {
 
     deinit {
         pollingTask?.cancel()
+        tokenMetadataTask?.cancel()
+        commentPrefetchTask?.cancel()
     }
 
     // MARK: - Computed State
@@ -246,6 +259,9 @@ public final class NotificationStore: ObservableObject {
 
     public func start() {
         guard hasToken else { return }
+        if username == nil && hasRepoScope == nil {
+            refreshTokenMetadataIfNeeded()
+        }
         if settings.systemNotificationsEnabled {
             Task {
                 await systemNotifications.requestAuthorizationIfNeeded()
@@ -262,6 +278,10 @@ public final class NotificationStore: ObservableObject {
     public func stop() {
         pollingTask?.cancel()
         pollingTask = nil
+        tokenMetadataTask?.cancel()
+        tokenMetadataTask = nil
+        commentPrefetchTask?.cancel()
+        commentPrefetchTask = nil
     }
 
     public func handleWakeOrReconnect() {
@@ -316,6 +336,9 @@ public final class NotificationStore: ObservableObject {
                 self.errorMessage = nil
                 self.isAuthError = false
 
+                pruneCommentCache(keeping: unreadFetched)
+                scheduleCommentURLPrefetch(for: unreadFetched)
+
                 if !newItemsForBanner.isEmpty && settings.systemNotificationsEnabled {
                     await systemNotifications.deliverNewNotifications(newItemsForBanner)
                 }
@@ -360,13 +383,21 @@ public final class NotificationStore: ObservableObject {
         do {
             let validation = try await apiClient.validateToken(trimmed)
             try tokenStore.saveToken(trimmed)
+            self.tokenMetadataTask?.cancel()
+            self.tokenMetadataTask = nil
+            self.commentPrefetchTask?.cancel()
+            self.commentPrefetchTask = nil
+            self.tokenGeneration &+= 1
             self.token = trimmed
             self.hasToken = true
             self.username = validation.username
+            self.hasRepoScope = validation.hasRepoScope
             self.isAuthError = false
             self.lastModifiedHeader = nil
             self.hasCompletedInitialFetch = false
             self.knownUpdatedAtByID = [:]
+            self.resolvedCommentURLCache = [:]
+            self.attemptedCommentLookupKeys = []
 
             if settings.systemNotificationsEnabled {
                 await systemNotifications.requestAuthorizationIfNeeded()
@@ -384,14 +415,18 @@ public final class NotificationStore: ObservableObject {
     public func signOut() {
         stop()
         try? tokenStore.deleteToken()
+        tokenGeneration &+= 1
         token = nil
         hasToken = false
         username = nil
+        hasRepoScope = nil
         notifications = []
         lastModifiedHeader = nil
         lastSyncedAt = nil
         hasCompletedInitialFetch = false
         knownUpdatedAtByID = [:]
+        resolvedCommentURLCache = [:]
+        attemptedCommentLookupKeys = []
         errorMessage = nil
         isAuthError = false
         serverPollInterval = nil
@@ -399,8 +434,16 @@ public final class NotificationStore: ObservableObject {
 
     // MARK: - Notification Actions
 
+    public func resolvedURL(for notification: GitHubNotification) -> URL {
+        let key = ResolvedCommentCacheKey(
+            notificationID: notification.id,
+            updatedAt: notification.updatedAt
+        )
+        return resolvedCommentURLCache[key] ?? NotificationURLResolver.resolveURL(for: notification)
+    }
+
     public func openNotification(_ notification: GitHubNotification) {
-        let url = NotificationURLResolver.resolveURL(for: notification)
+        let url = resolvedURL(for: notification)
         openURL(url)
         if settings.markAsReadOnOpen {
             markAsRead(notification)
@@ -549,8 +592,11 @@ public final class NotificationStore: ObservableObject {
         _ filter: NotificationSubjectFilter,
         for repositoryFullName: String
     ) {
+        let supported = Set(NotificationSubjectFilter.repositoryFilterCases)
+        guard supported.contains(filter) else { return }
+
         var current = settings.filterRule(for: repositoryFullName)?.allowedSubjectFilters
-            ?? Set(NotificationSubjectFilter.allCases)
+            ?? supported
 
         if current.contains(filter) {
             current.remove(filter)
@@ -559,7 +605,7 @@ public final class NotificationStore: ObservableObject {
         }
 
         // Empty or full selection both normalize to allow-all (`nil`) while keeping registration intact.
-        if current.isEmpty || current == Set(NotificationSubjectFilter.allCases) {
+        if current.isEmpty || current == supported {
             setAllowedSubjectFilters(nil, for: repositoryFullName)
         } else {
             setAllowedSubjectFilters(current, for: repositoryFullName)
@@ -616,15 +662,94 @@ public final class NotificationStore: ObservableObject {
         await undoQueue.flushAllImmediately()
     }
 
+    public func waitForCommentPrefetch() async {
+        await commentPrefetchTask?.value
+    }
+
     // MARK: - Private Helpers
 
-    private func handleSystemNotificationOpen(url: URL, threadID: String?) {
-        openURL(url)
-        if settings.markAsReadOnOpen,
-           let threadID,
-           let target = notifications.first(where: { $0.id == threadID }) {
-            markAsRead(target)
+    private func refreshTokenMetadataIfNeeded() {
+        guard let currentToken = token, !currentToken.isEmpty else { return }
+        let generation = tokenGeneration
+        tokenMetadataTask?.cancel()
+        tokenMetadataTask = Task { [weak self] in
+            guard let self else { return }
+            guard let validation = try? await self.apiClient.validateToken(currentToken) else {
+                return
+            }
+            guard !Task.isCancelled, self.tokenGeneration == generation else { return }
+            self.username = validation.username
+            self.hasRepoScope = validation.hasRepoScope
         }
+    }
+
+    private func pruneCommentCache(keeping notifications: [GitHubNotification]) {
+        let activeKeys = Set(
+            notifications.map {
+                ResolvedCommentCacheKey(notificationID: $0.id, updatedAt: $0.updatedAt)
+            }
+        )
+        resolvedCommentURLCache = resolvedCommentURLCache.filter { activeKeys.contains($0.key) }
+        attemptedCommentLookupKeys = attemptedCommentLookupKeys.intersection(activeKeys)
+    }
+
+    private func scheduleCommentURLPrefetch(for notifications: [GitHubNotification]) {
+        guard let currentToken = token, !currentToken.isEmpty else { return }
+        let generation = tokenGeneration
+        let previousPrefetch = commentPrefetchTask
+        let metadataTask = tokenMetadataTask
+
+        commentPrefetchTask = Task { [weak self] in
+            await metadataTask?.value
+            await previousPrefetch?.value
+            guard let self, !Task.isCancelled, self.tokenGeneration == generation else { return }
+
+            let canAccessPrivateRepos = self.hasRepoScope != false
+            var pending: [(key: ResolvedCommentCacheKey, request: CommentLookupRequest)] = []
+
+            for notification in notifications {
+                let key = ResolvedCommentCacheKey(
+                    notificationID: notification.id,
+                    updatedAt: notification.updatedAt
+                )
+                guard !self.attemptedCommentLookupKeys.contains(key),
+                      let request = NotificationURLResolver.commentLookupRequest(for: notification) else {
+                    continue
+                }
+                if request.isPrivateRepository && !canAccessPrivateRepos {
+                    continue
+                }
+                pending.append((key: key, request: request))
+            }
+
+            guard !pending.isEmpty else { return }
+
+            let resolvedByID = await self.apiClient.resolveCommentURLs(
+                token: currentToken,
+                requests: pending.map(\.request),
+                username: self.username
+            )
+            guard !Task.isCancelled, self.tokenGeneration == generation else { return }
+
+            for item in pending {
+                self.attemptedCommentLookupKeys.insert(item.key)
+                if let url = resolvedByID[item.request.notificationID] {
+                    self.resolvedCommentURLCache[item.key] = url
+                }
+            }
+        }
+    }
+
+    private func handleSystemNotificationOpen(url: URL, threadID: String?) {
+        if let threadID,
+           let target = notifications.first(where: { $0.id == threadID }) {
+            openURL(resolvedURL(for: target))
+            if settings.markAsReadOnOpen {
+                markAsRead(target)
+            }
+            return
+        }
+        openURL(url)
     }
 
     private func removeNotificationsLocally(ids: Set<String>) {

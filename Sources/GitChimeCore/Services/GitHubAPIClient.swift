@@ -42,6 +42,13 @@ public struct TokenValidationResult: Equatable, Sendable {
         self.username = username
         self.scopes = scopes
     }
+
+    /// `true` when classic `repo` scope is confirmed, `false` when classic scopes are present without `repo`,
+    /// and `nil` for fine-grained tokens where `X-OAuth-Scopes` is omitted.
+    public var hasRepoScope: Bool? {
+        guard !scopes.isEmpty else { return nil }
+        return scopes.contains("repo")
+    }
 }
 
 public enum NotificationsFetchResult: Equatable, Sendable {
@@ -55,6 +62,21 @@ public protocol GitHubAPIClientProtocol: Sendable {
     func markThreadAsRead(token: String, threadID: String) async throws
     func markThreadAsDone(token: String, threadID: String) async throws
     func ignoreThread(token: String, threadID: String) async throws
+    func resolveCommentURLs(
+        token: String,
+        requests: [CommentLookupRequest],
+        username: String?
+    ) async -> [String: URL]
+}
+
+public extension GitHubAPIClientProtocol {
+    func resolveCommentURLs(
+        token: String,
+        requests: [CommentLookupRequest],
+        username: String?
+    ) async -> [String: URL] {
+        [:]
+    }
 }
 
 public final class GitHubAPIClient: GitHubAPIClientProtocol, Sendable {
@@ -182,6 +204,236 @@ public final class GitHubAPIClient: GitHubAPIClientProtocol, Sendable {
         )
         try validateStatusCode(subResponse, data: subData, acceptedCodes: [200, 201, 204])
         try await markThreadAsDone(token: token, threadID: threadID)
+    }
+
+    public func resolveCommentURLs(
+        token: String,
+        requests: [CommentLookupRequest],
+        username: String?
+    ) async -> [String: URL] {
+        guard !requests.isEmpty else { return [:] }
+
+        let graphqlURL = baseURL.appendingPathComponent("graphql")
+        let batchSize = 15
+        var resolved: [String: URL] = [:]
+
+        var startIndex = 0
+        while startIndex < requests.count {
+            if Task.isCancelled { break }
+            let endIndex = min(startIndex + batchSize, requests.count)
+            let batch = Array(requests[startIndex..<endIndex])
+            startIndex = endIndex
+
+            guard let payload = Self.buildCommentLookupGraphQLPayload(for: batch),
+                  let (data, response) = try? await performRequest(
+                      url: graphqlURL,
+                      method: "POST",
+                      token: token,
+                      body: payload
+                  ),
+                  response.statusCode == 200 else {
+                continue
+            }
+
+            let batchResolved = Self.parseCommentLookupGraphQLResponse(
+                data: data,
+                requests: batch,
+                username: username
+            )
+            for (notificationID, url) in batchResolved {
+                resolved[notificationID] = url
+            }
+        }
+
+        return resolved
+    }
+
+    // MARK: - GraphQL Comment Lookup Helpers
+
+    static func buildCommentLookupGraphQLPayload(for requests: [CommentLookupRequest]) -> Data? {
+        guard !requests.isEmpty else { return nil }
+
+        var variableDeclarations: [String] = []
+        var fieldSelections: [String] = []
+        var variables: [String: Any] = [:]
+
+        for (index, request) in requests.enumerated() {
+            let ownerVar = "o\(index)"
+            let repoVar = "r\(index)"
+            let numberVar = "n\(index)"
+            variableDeclarations.append("$\(ownerVar): String!, $\(repoVar): String!, $\(numberVar): Int!")
+            variables[ownerVar] = request.owner
+            variables[repoVar] = request.repo
+            variables[numberVar] = request.number
+
+            let innerSelection: String
+            switch request.kind {
+            case .pullRequest:
+                innerSelection = """
+                pullRequest(number: $\(numberVar)) {
+                  comments(last: 15) { nodes { url body createdAt } }
+                  reviews(last: 15) { nodes { url body submittedAt } }
+                  reviewThreads(last: 15) { nodes { comments(last: 5) { nodes { url body createdAt } } } }
+                }
+                """
+            case .issue:
+                innerSelection = """
+                issue(number: $\(numberVar)) {
+                  comments(last: 15) { nodes { url body createdAt } }
+                }
+                """
+            }
+
+            fieldSelections.append(
+                "q\(index): repository(owner: $\(ownerVar), name: $\(repoVar)) { \(innerSelection) }"
+            )
+        }
+
+        let query = "query(\(variableDeclarations.joined(separator: ", "))) { \(fieldSelections.joined(separator: " ")) }"
+        let payloadObject: [String: Any] = [
+            "query": query,
+            "variables": variables
+        ]
+        return try? JSONSerialization.data(withJSONObject: payloadObject)
+    }
+
+    static func parseCommentLookupGraphQLResponse(
+        data: Data,
+        requests: [CommentLookupRequest],
+        username: String?
+    ) -> [String: URL] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dataNode = root["data"] as? [String: Any] else {
+            return [:]
+        }
+
+        var result: [String: URL] = [:]
+        for (index, request) in requests.enumerated() {
+            guard let repoNode = dataNode["q\(index)"] as? [String: Any] else { continue }
+            let candidates = extractCommentCandidates(from: repoNode, kind: request.kind)
+            if let selected = selectBestCommentURL(
+                from: candidates,
+                username: username,
+                owner: request.owner,
+                reason: request.reason
+            ) {
+                result[request.notificationID] = selected
+            }
+        }
+        return result
+    }
+
+    private struct CommentCandidate {
+        let url: URL
+        let body: String
+        let timestamp: Date
+    }
+
+    private static func extractCommentCandidates(
+        from repoNode: [String: Any],
+        kind: CommentLookupRequest.ResourceKind
+    ) -> [CommentCandidate] {
+        var candidates: [CommentCandidate] = []
+        let fractionalFormatter = ISO8601DateFormatter()
+        fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let standardFormatter = ISO8601DateFormatter()
+        standardFormatter.formatOptions = [.withInternetDateTime]
+
+        func parseDate(_ string: String) -> Date? {
+            fractionalFormatter.date(from: string) ?? standardFormatter.date(from: string)
+        }
+
+        func appendNodes(_ nodes: [[String: Any]]?, dateKey: String) {
+            guard let nodes else { return }
+            for node in nodes {
+                guard let urlString = node["url"] as? String,
+                      let url = URL(string: urlString),
+                      url.scheme == "https",
+                      url.host == "github.com",
+                      let fragment = url.fragment,
+                      !fragment.isEmpty else {
+                    continue
+                }
+                let body = (node["body"] as? String) ?? ""
+                let timestamp = (node[dateKey] as? String).flatMap(parseDate) ?? .distantPast
+                candidates.append(CommentCandidate(url: url, body: body, timestamp: timestamp))
+            }
+        }
+
+        switch kind {
+        case .pullRequest:
+            guard let prNode = repoNode["pullRequest"] as? [String: Any] else { return [] }
+            let comments = (prNode["comments"] as? [String: Any])?["nodes"] as? [[String: Any]]
+            appendNodes(comments, dateKey: "createdAt")
+
+            let reviews = (prNode["reviews"] as? [String: Any])?["nodes"] as? [[String: Any]]
+            appendNodes(reviews, dateKey: "submittedAt")
+
+            if let threads = (prNode["reviewThreads"] as? [String: Any])?["nodes"] as? [[String: Any]] {
+                for thread in threads {
+                    let threadComments = (thread["comments"] as? [String: Any])?["nodes"] as? [[String: Any]]
+                    appendNodes(threadComments, dateKey: "createdAt")
+                }
+            }
+
+        case .issue:
+            guard let issueNode = repoNode["issue"] as? [String: Any] else { return [] }
+            let comments = (issueNode["comments"] as? [String: Any])?["nodes"] as? [[String: Any]]
+            appendNodes(comments, dateKey: "createdAt")
+        }
+
+        return candidates
+    }
+
+    private static func selectBestCommentURL(
+        from candidates: [CommentCandidate],
+        username: String?,
+        owner: String,
+        reason: NotificationReason
+    ) -> URL? {
+        guard !candidates.isEmpty else { return nil }
+
+        // 1. For direct mentions, prefer the most recent comment/review explicitly mentioning the current user.
+        if reason == .mention,
+           let username = username?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !username.isEmpty {
+            let escaped = NSRegularExpression.escapedPattern(for: username)
+            if let regex = try? NSRegularExpression(
+                pattern: "(?:^|[^A-Za-z0-9_-])@\(escaped)(?=$|[^A-Za-z0-9_/-])",
+                options: [.caseInsensitive]
+            ) {
+                let userMentions = candidates.filter { matchesRegex(regex, in: $0.body) }
+                if let latestMention = userMentions.max(by: { $0.timestamp < $1.timestamp }) {
+                    return latestMention.url
+                }
+            }
+        }
+
+        // 2. For team mentions, prefer the most recent comment/review mentioning @owner/team.
+        if reason == .teamMention {
+            let escapedOwner = NSRegularExpression.escapedPattern(for: owner)
+            if let regex = try? NSRegularExpression(
+                pattern: "(?:^|[^A-Za-z0-9_-])@\(escapedOwner)/[A-Za-z0-9_-]+(?=$|[^A-Za-z0-9_-])",
+                options: [.caseInsensitive]
+            ) {
+                let teamMentions = candidates.filter { matchesRegex(regex, in: $0.body) }
+                if let latestTeamMention = teamMentions.max(by: { $0.timestamp < $1.timestamp }) {
+                    return latestTeamMention.url
+                }
+            }
+        }
+
+        // 3. Fallback to the most recent non-empty comment/review, then any latest entry.
+        let nonEmpty = candidates.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if let latestNonEmpty = nonEmpty.max(by: { $0.timestamp < $1.timestamp }) {
+            return latestNonEmpty.url
+        }
+        return candidates.max(by: { $0.timestamp < $1.timestamp })?.url
+    }
+
+    private static func matchesRegex(_ regex: NSRegularExpression, in text: String) -> Bool {
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, options: [], range: range) != nil
     }
 
     // MARK: - Helpers

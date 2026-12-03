@@ -197,7 +197,7 @@ struct RepositoryFilterSettingsSection: View {
 
             if isExpanded {
                 GCFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
-                    ForEach(NotificationSubjectFilter.allCases) { filter in
+                    ForEach(NotificationSubjectFilter.repositoryFilterCases) { filter in
                         let isAllowed = rule.allows(filter)
                         Button {
                             withAnimation(.easeInOut(duration: 0.12)) {

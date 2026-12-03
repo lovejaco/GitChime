@@ -85,9 +85,10 @@ struct SettingsView: View {
                         Text(store.username.map { "@\($0)" } ?? "GitHub 연결됨")
                             .font(GCTypography.groupHeader)
                             .foregroundStyle(GCColor.textPrimary)
-                        Text(store.isAuthError ? "토큰 재설정이 필요합니다" : "PAT · macOS 키체인 저장")
+                        Text(accountStatusText)
                             .font(GCTypography.meta)
                             .foregroundStyle(store.isAuthError ? GCColor.danger : GCColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Spacer()
@@ -111,25 +112,58 @@ struct SettingsView: View {
                 if showTokenEditor {
                     sectionDivider
 
-                    HStack(spacing: GCSpacing.sm) {
-                        SecureField("새 PAT 입력", text: $newTokenInput)
-                            .textFieldStyle(.roundedBorder)
-                            .font(GCTypography.body)
-                        Button("저장") {
-                            Task {
-                                if await store.saveToken(newTokenInput) {
-                                    newTokenInput = ""
-                                    showTokenEditor = false
+                    VStack(alignment: .leading, spacing: GCSpacing.sm) {
+                        HStack(spacing: GCSpacing.sm) {
+                            SecureField("새 PAT 입력", text: $newTokenInput)
+                                .textFieldStyle(.roundedBorder)
+                                .font(GCTypography.body)
+                            Button("저장") {
+                                Task {
+                                    if await store.saveToken(newTokenInput) {
+                                        newTokenInput = ""
+                                        showTokenEditor = false
+                                    }
                                 }
                             }
+                            .buttonStyle(GCCompactActionButtonStyle(role: .accent))
+                            .disabled(newTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isValidatingToken)
                         }
-                        .buttonStyle(GCCompactActionButtonStyle(role: .accent))
-                        .disabled(newTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isValidatingToken)
+
+                        if let errorMessage = store.errorMessage {
+                            Text(errorMessage)
+                                .font(GCTypography.meta)
+                                .foregroundStyle(GCColor.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Button {
+                            NSWorkspace.shared.open(GitHubTokenLinks.createTokenURL)
+                        } label: {
+                            Label("GitHub에서 토큰 발급받기 (notifications, repo)", systemImage: "arrow.up.right.square")
+                                .font(GCTypography.meta)
+                                .foregroundStyle(GCColor.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .gcPointingHandCursor()
                     }
                     .padding(.horizontal, GCSpacing.lg)
                     .padding(.vertical, GCSpacing.md)
                 }
             }
+        }
+    }
+
+    private var accountStatusText: String {
+        if store.isAuthError {
+            return "토큰 재설정이 필요합니다"
+        }
+        switch store.hasRepoScope {
+        case true:
+            return "PAT · 코멘트 위치 이동 지원 · 키체인 저장"
+        case false:
+            return "PAT · 비공개 레포 댓글 위치 이동은 repo 권한 필요"
+        case nil:
+            return "PAT · macOS 키체인 저장"
         }
     }
 

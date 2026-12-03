@@ -270,4 +270,223 @@ final class GitHubAPIClientTests: XCTestCase {
         XCTAssertEqual(requests[3].httpMethod, "DELETE")
         XCTAssertTrue(requests[3].url!.path.hasSuffix("/notifications/threads/42"))
     }
+
+    func testResolveCommentURLsPrefersUserMentionAcrossInlineAndIssueComments() async throws {
+        let prRequest = CommentLookupRequest(
+            notificationID: "pr-1",
+            owner: "acme",
+            repo: "client",
+            number: 1134,
+            kind: .pullRequest,
+            reason: .mention,
+            isPrivateRepository: true
+        )
+        let issueRequest = CommentLookupRequest(
+            notificationID: "issue-2",
+            owner: "acme",
+            repo: "client",
+            number: 4964,
+            kind: .issue,
+            reason: .comment,
+            isPrivateRepository: true
+        )
+
+        MockURLProtocol.setHandler { request in
+            XCTAssertEqual(request.url?.path, "/graphql")
+            XCTAssertEqual(request.httpMethod, "POST")
+
+            let graphQLResponse = """
+            {
+              "data": {
+                "q0": {
+                  "pullRequest": {
+                    "comments": {
+                      "nodes": [
+                        {
+                          "url": "https://github.com/acme/client/pull/1134#issuecomment-100",
+                          "body": "General latest comment without mention",
+                          "createdAt": "2026-12-03T02:00:00Z"
+                        }
+                      ]
+                    },
+                    "reviews": {
+                      "nodes": [
+                        {
+                          "url": "https://github.com/acme/client/pull/1134#pullrequestreview-200",
+                          "body": "",
+                          "submittedAt": "2026-12-03T02:05:00Z"
+                        }
+                      ]
+                    },
+                    "reviewThreads": {
+                      "nodes": [
+                        {
+                          "comments": {
+                            "nodes": [
+                              {
+                                "url": "https://github.com/acme/client/pull/1134#discussion_r300",
+                                "body": "Hi @LoveJaco could you check this?",
+                                "createdAt": "2026-12-03T01:30:00Z"
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "q1": {
+                  "issue": {
+                    "comments": {
+                      "nodes": [
+                        {
+                          "url": "https://github.com/acme/client/issues/4964#issuecomment-400",
+                          "body": "Older comment",
+                          "createdAt": "2026-12-03T01:00:00Z"
+                        },
+                        {
+                          "url": "https://github.com/acme/client/issues/4964#issuecomment-401",
+                          "body": "Latest comment",
+                          "createdAt": "2026-12-03T02:10:00Z"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(graphQLResponse.utf8))
+        }
+
+        let resolved = await client.resolveCommentURLs(
+            token: "pat",
+            requests: [prRequest, issueRequest],
+            username: "lovejaco"
+        )
+
+        XCTAssertEqual(
+            resolved["pr-1"]?.absoluteString,
+            "https://github.com/acme/client/pull/1134#discussion_r300"
+        )
+        XCTAssertEqual(
+            resolved["issue-2"]?.absoluteString,
+            "https://github.com/acme/client/issues/4964#issuecomment-401"
+        )
+    }
+
+    func testResolveCommentURLsCommentReasonPrefersLatestOverOldMentionAndRespectsBoundaries() async throws {
+        let commentRequest = CommentLookupRequest(
+            notificationID: "issue-comment",
+            owner: "acme",
+            repo: "client",
+            number: 50,
+            kind: .issue,
+            reason: .comment,
+            isPrivateRepository: true
+        )
+        let mentionBoundaryRequest = CommentLookupRequest(
+            notificationID: "issue-mention",
+            owner: "acme",
+            repo: "client",
+            number: 51,
+            kind: .issue,
+            reason: .mention,
+            isPrivateRepository: true
+        )
+        let teamMentionRequest = CommentLookupRequest(
+            notificationID: "issue-team",
+            owner: "acme",
+            repo: "client",
+            number: 52,
+            kind: .issue,
+            reason: .teamMention,
+            isPrivateRepository: true
+        )
+
+        MockURLProtocol.setHandler { request in
+            let graphQLResponse = """
+            {
+              "data": {
+                "q0": {
+                  "issue": {
+                    "comments": {
+                      "nodes": [
+                        {
+                          "url": "https://github.com/acme/client/issues/50#issuecomment-10",
+                          "body": "Old mention @octocat from yesterday",
+                          "createdAt": "2026-12-02T01:00:00Z"
+                        },
+                        {
+                          "url": "https://github.com/acme/client/issues/50#issuecomment-11",
+                          "body": "Latest general reply",
+                          "createdAt": "2026-12-03T02:00:00Z"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "q1": {
+                  "issue": {
+                    "comments": {
+                      "nodes": [
+                        {
+                          "url": "https://github.com/acme/client/issues/51#issuecomment-20",
+                          "body": "Ping @octocat directly",
+                          "createdAt": "2026-12-03T01:00:00Z"
+                        },
+                        {
+                          "url": "https://github.com/acme/client/issues/51#issuecomment-21",
+                          "body": "False prefix @octocat_bot and @octocat/core",
+                          "createdAt": "2026-12-03T02:00:00Z"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "q2": {
+                  "issue": {
+                    "comments": {
+                      "nodes": [
+                        {
+                          "url": "https://github.com/acme/client/issues/52#issuecomment-30",
+                          "body": "Please review @acme/ios-team",
+                          "createdAt": "2026-12-03T01:00:00Z"
+                        },
+                        {
+                          "url": "https://github.com/acme/client/issues/52#issuecomment-31",
+                          "body": "Follow-up without team mention",
+                          "createdAt": "2026-12-03T02:00:00Z"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(graphQLResponse.utf8))
+        }
+
+        let resolved = await client.resolveCommentURLs(
+            token: "pat",
+            requests: [commentRequest, mentionBoundaryRequest, teamMentionRequest],
+            username: "octocat"
+        )
+
+        XCTAssertEqual(
+            resolved["issue-comment"]?.absoluteString,
+            "https://github.com/acme/client/issues/50#issuecomment-11"
+        )
+        XCTAssertEqual(
+            resolved["issue-mention"]?.absoluteString,
+            "https://github.com/acme/client/issues/51#issuecomment-20"
+        )
+        XCTAssertEqual(
+            resolved["issue-team"]?.absoluteString,
+            "https://github.com/acme/client/issues/52#issuecomment-30"
+        )
+    }
 }

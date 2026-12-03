@@ -10,6 +10,13 @@ public enum NotificationSubjectFilter: String, CaseIterable, Identifiable, Codab
     case commit = "commit"
     case other = "other"
 
+    public static let repositoryFilterCases: [NotificationSubjectFilter] = [
+        .pullRequest,
+        .issue,
+        .release,
+        .discussion
+    ]
+
     public var id: String { rawValue }
 
     public var label: String {
@@ -104,7 +111,7 @@ public struct RepositoryFilterRule: Equatable, Codable, Hashable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         if let allowedSubjectFilters = Self.normalizeFilters(self.allowedSubjectFilters) {
-            let ordered = NotificationSubjectFilter.allCases
+            let ordered = NotificationSubjectFilter.repositoryFilterCases
                 .filter { allowedSubjectFilters.contains($0) }
                 .map(\.rawValue)
             try container.encode(ordered, forKey: .allowedSubjectFilters)
@@ -118,11 +125,13 @@ public struct RepositoryFilterRule: Equatable, Codable, Hashable, Sendable {
         _ filters: Set<NotificationSubjectFilter>?
     ) -> Set<NotificationSubjectFilter>? {
         guard let filters else { return nil }
-        // Empty set or full set both normalize to `nil` (allow all types) so memory and persisted states match.
-        if filters.isEmpty || filters == Set(NotificationSubjectFilter.allCases) {
+        let supported = Set(NotificationSubjectFilter.repositoryFilterCases)
+        let filtered = filters.intersection(supported)
+        // Empty set or full supported set both normalize to `nil` (allow all types) so memory and persisted states match.
+        if filtered.isEmpty || filtered == supported {
             return nil
         }
-        return filters
+        return filtered
     }
 
     public var isDefault: Bool {
@@ -147,10 +156,10 @@ public struct RepositoryFilterRule: Equatable, Codable, Hashable, Sendable {
         )
     }
 
-    /// Ordered allowed filters following `NotificationSubjectFilter.allCases`.
+    /// Ordered allowed filters following `NotificationSubjectFilter.repositoryFilterCases`.
     public var orderedAllowedFilters: [NotificationSubjectFilter] {
-        guard let allowedSubjectFilters else { return NotificationSubjectFilter.allCases }
-        return NotificationSubjectFilter.allCases.filter { allowedSubjectFilters.contains($0) }
+        guard let allowedSubjectFilters else { return NotificationSubjectFilter.repositoryFilterCases }
+        return NotificationSubjectFilter.repositoryFilterCases.filter { allowedSubjectFilters.contains($0) }
     }
 
     public var summaryLabel: String {

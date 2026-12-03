@@ -9,6 +9,7 @@ enum TestFixtures {
         updatedAt: Date = Date(timeIntervalSince1970: 1_700_000_000),
         title: String = "Fix race condition in poller",
         subjectURL: String? = "https://api.github.com/repos/octocat/Hello-World/pulls/42",
+        latestCommentURL: String? = nil,
         subjectType: String = "PullRequest",
         repoID: Int = 1,
         repoFullName: String = "octocat/Hello-World",
@@ -28,7 +29,7 @@ enum TestFixtures {
             subject: GitHubNotification.Subject(
                 title: title,
                 url: subjectURL,
-                latestCommentUrl: nil,
+                latestCommentUrl: latestCommentURL,
                 type: subjectType
             ),
             repository: GitHubNotification.Repository(

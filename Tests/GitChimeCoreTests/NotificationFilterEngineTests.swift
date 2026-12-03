@@ -16,12 +16,27 @@ final class NotificationFilterEngineTests: XCTestCase {
     }
 
     func testRepositoryFilterRuleNormalizationAndSummaryLabels() {
-        // H1: Full set normalizes to allow-all (`nil`) while preserving the rule value itself.
-        let allRule = RepositoryFilterRule(allowedSubjectFilters: Set(NotificationSubjectFilter.allCases))
-        XCTAssertTrue(allRule.isDefault)
-        XCTAssertNil(allRule.allowedSubjectFilters)
-        XCTAssertEqual(allRule.normalized(), allRule)
-        XCTAssertEqual(allRule.summaryLabel, "모든 타입")
+        // H1: Full supported repository filter set normalizes to allow-all (`nil`) while preserving registration.
+        let allSupportedRule = RepositoryFilterRule(
+            allowedSubjectFilters: Set(NotificationSubjectFilter.repositoryFilterCases)
+        )
+        XCTAssertTrue(allSupportedRule.isDefault)
+        XCTAssertNil(allSupportedRule.allowedSubjectFilters)
+        XCTAssertEqual(allSupportedRule.normalized(), allSupportedRule)
+        XCTAssertEqual(allSupportedRule.summaryLabel, "모든 타입")
+        XCTAssertEqual(
+            NotificationSubjectFilter.repositoryFilterCases,
+            [.pullRequest, .issue, .release, .discussion]
+        )
+
+        // Excluded types (.commit, .other) are stripped from per-repository rules.
+        let withExcluded = RepositoryFilterRule(allowedSubjectFilters: [.pullRequest, .commit, .other])
+        XCTAssertEqual(withExcluded.allowedSubjectFilters, [.pullRequest])
+        XCTAssertEqual(withExcluded.summaryLabel, "PR")
+
+        let onlyExcluded = RepositoryFilterRule(allowedSubjectFilters: [.commit, .other])
+        XCTAssertTrue(onlyExcluded.isDefault)
+        XCTAssertNil(onlyExcluded.allowedSubjectFilters)
 
         // L1: Empty set also normalizes to allow-all (`nil`) so in-memory and persisted semantics match.
         let emptyRule = RepositoryFilterRule(allowedSubjectFilters: [])
@@ -52,15 +67,17 @@ final class NotificationFilterEngineTests: XCTestCase {
         let roundTripped = try JSONDecoder().decode(RepositoryFilterRule.self, from: encoded)
         XCTAssertEqual(roundTripped, original)
 
-        // L2: Retired legacy raw values ("ci", "security", "invitation") map to `.other` to preserve meaning.
-        let legacyJSON = Data(#"{"allowedSubjectFilters":["pull_request","ci","security","invitation"]}"#.utf8)
+        // Retired/excluded repository filter values ("commit", "other", "ci", "security", "invitation")
+        // are stripped cleanly while preserving supported types.
+        let legacyJSON = Data(#"{"allowedSubjectFilters":["pull_request","commit","ci","security","invitation"]}"#.utf8)
         let decodedLegacy = try JSONDecoder().decode(RepositoryFilterRule.self, from: legacyJSON)
-        XCTAssertEqual(decodedLegacy.allowedSubjectFilters, [.pullRequest, .other])
+        XCTAssertEqual(decodedLegacy.allowedSubjectFilters, [.pullRequest])
 
-        // All-legacy rule stays restricted to `.other` rather than silently deleting the entry.
-        let allLegacyJSON = Data(#"{"allowedSubjectFilters":["ci","security"]}"#.utf8)
+        // Rule containing only excluded/legacy values falls back safely to allow-all (`nil`) without crashing.
+        let allLegacyJSON = Data(#"{"allowedSubjectFilters":["commit","other","ci","security"]}"#.utf8)
         let decodedAllLegacy = try JSONDecoder().decode(RepositoryFilterRule.self, from: allLegacyJSON)
-        XCTAssertEqual(decodedAllLegacy.allowedSubjectFilters, [.other])
+        XCTAssertNil(decodedAllLegacy.allowedSubjectFilters)
+        XCTAssertTrue(decodedAllLegacy.isDefault)
     }
 
     func testEngineVisibilityCaseInsensitiveAndCriteriaAndCounts() {

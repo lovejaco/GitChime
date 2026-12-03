@@ -42,6 +42,8 @@ private final class MockGitHubAPIClient: GitHubAPIClientProtocol, @unchecked Sen
     var readThreadIDs: [String] = []
     var doneThreadIDs: [String] = []
     var ignoredThreadIDs: [String] = []
+    var commentLookupResponses: [String: URL] = [:]
+    var commentLookupBatches: [[CommentLookupRequest]] = []
 
     func validateToken(_ token: String) async throws -> TokenValidationResult {
         validationResult
@@ -64,6 +66,15 @@ private final class MockGitHubAPIClient: GitHubAPIClientProtocol, @unchecked Sen
 
     func ignoreThread(token: String, threadID: String) async throws {
         ignoredThreadIDs.append(threadID)
+    }
+
+    func resolveCommentURLs(
+        token: String,
+        requests: [CommentLookupRequest],
+        username: String?
+    ) async -> [String: URL] {
+        commentLookupBatches.append(requests)
+        return commentLookupResponses
     }
 }
 
@@ -458,16 +469,16 @@ final class NotificationStoreTests: XCTestCase {
             openURL: { _ in }
         )
 
-        let fiveTypes = Set(NotificationSubjectFilter.allCases).subtracting([.other])
-        store.setAllowedSubjectFilters(fiveTypes, for: "org/a")
+        let threeTypes = Set(NotificationSubjectFilter.repositoryFilterCases).subtracting([.discussion])
+        store.setAllowedSubjectFilters(threeTypes, for: "org/a")
         store.setAllowedSubjectFilters([.pullRequest], for: "org/b")
         store.settings.onlyShowFilteredRepositories = true
 
         await store.refreshNow(forceFullFetch: false)
         XCTAssertEqual(store.unreadCount, 3)
 
-        // Enabling the 6th type (all types allowed) keeps org/a registered and visible.
-        store.toggleAllowedSubjectFilter(.other, for: "org/a")
+        // Enabling the 4th supported type (all repository filter types allowed) keeps org/a registered and visible.
+        store.toggleAllowedSubjectFilter(.discussion, for: "org/a")
         XCTAssertTrue(store.isRepositoryFilterRegistered("org/a"))
         XCTAssertTrue(store.settings.filterRule(for: "org/a")?.isDefault == true)
         XCTAssertEqual(store.unreadCount, 3)
@@ -553,5 +564,89 @@ final class NotificationStoreTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(api.readThreadIDs.isEmpty)
         XCTAssertEqual(store.unreadCount, 1)
+    }
+
+    func testBackgroundCommentPrefetchCachesResolvedURLAndSkipsDuplicatePolling() async {
+        let updatedAt = Date(timeIntervalSince1970: 1_700_000_500)
+        let prMention = TestFixtures.makeNotification(
+            id: "pr-1134",
+            reason: "mention",
+            updatedAt: updatedAt,
+            subjectURL: "https://api.github.com/repos/acme/client/pulls/1134",
+            latestCommentURL: nil,
+            subjectType: "PullRequest",
+            repoFullName: "acme/client",
+            repoHtmlUrl: "https://github.com/acme/client",
+            isPrivate: true
+        )
+        let expectedURL = URL(string: "https://github.com/acme/client/pull/1134#discussion_r999")!
+
+        let api = MockGitHubAPIClient()
+        api.validationResult = TokenValidationResult(username: "lovejaco", scopes: ["notifications", "repo"])
+        api.commentLookupResponses = ["pr-1134": expectedURL]
+        api.fetchResults = [
+            .modified(notifications: [prMention], lastModified: "t1", pollInterval: 60),
+            .modified(notifications: [prMention], lastModified: "t2", pollInterval: 60)
+        ]
+
+        var openedURLs: [URL] = []
+        let store = NotificationStore(
+            apiClient: api,
+            tokenStore: InMemoryTokenStore(),
+            settingsStore: InMemorySettingsStore(settings: AppSettings(markAsReadOnOpen: false)),
+            systemNotifications: MockSystemNotificationService(),
+            undoQueue: UndoActionQueue(delay: .milliseconds(50)),
+            openURL: { openedURLs.append($0) }
+        )
+
+        let saved = await store.saveToken("ghp_with_repo")
+        XCTAssertTrue(saved)
+        XCTAssertEqual(store.hasRepoScope, true)
+
+        await store.waitForCommentPrefetch()
+        XCTAssertEqual(api.commentLookupBatches.count, 1)
+        XCTAssertEqual(api.commentLookupBatches[0].map(\.notificationID), ["pr-1134"])
+
+        // Clicking opens cached comment URL immediately without extra API calls.
+        store.openNotification(prMention)
+        XCTAssertEqual(openedURLs, [expectedURL])
+
+        // Re-polling with the same updatedAt does not re-query GraphQL.
+        await store.refreshNow(forceFullFetch: true)
+        await store.waitForCommentPrefetch()
+        XCTAssertEqual(api.commentLookupBatches.count, 1)
+    }
+
+    func testPrivateRepoPrefetchSkippedWhenTokenLacksRepoScope() async {
+        let privateMention = TestFixtures.makeNotification(
+            id: "priv-1",
+            reason: "mention",
+            subjectURL: "https://api.github.com/repos/acme/private/pulls/10",
+            latestCommentURL: nil,
+            subjectType: "PullRequest",
+            repoFullName: "acme/private",
+            repoHtmlUrl: "https://github.com/acme/private",
+            isPrivate: true
+        )
+
+        let api = MockGitHubAPIClient()
+        api.validationResult = TokenValidationResult(username: "lovejaco", scopes: ["notifications"])
+        api.fetchResults = [.modified(notifications: [privateMention], lastModified: "t1", pollInterval: 60)]
+
+        let store = NotificationStore(
+            apiClient: api,
+            tokenStore: InMemoryTokenStore(),
+            settingsStore: InMemorySettingsStore(),
+            systemNotifications: MockSystemNotificationService(),
+            undoQueue: UndoActionQueue(delay: .milliseconds(50)),
+            openURL: { _ in }
+        )
+
+        let saved = await store.saveToken("ghp_notifications_only")
+        XCTAssertTrue(saved)
+        XCTAssertEqual(store.hasRepoScope, false)
+
+        await store.waitForCommentPrefetch()
+        XCTAssertTrue(api.commentLookupBatches.isEmpty)
     }
 }

@@ -2,13 +2,15 @@ import AppKit
 import GitChimeCore
 import SwiftUI
 
+enum GitHubTokenLinks {
+    static let createTokenURL = URL(
+        string: "https://github.com/settings/tokens/new?scopes=notifications,repo&description=GitChime"
+    )!
+}
+
 struct OnboardingView: View {
     @ObservedObject var store: NotificationStore
     @State private var tokenInput = ""
-
-    private let tokenCreateURL = URL(
-        string: "https://github.com/settings/tokens/new?scopes=notifications&description=GitChime"
-    )!
 
     var body: some View {
         VStack(spacing: GCSpacing.xl) {
@@ -45,7 +47,7 @@ struct OnboardingView: View {
                 Text("GitChime 시작하기")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(GCColor.textPrimary)
-                Text("GitHub 알림을 메뉴바에서 가볍게 확인하고 정리하려면\nnotifications 권한만 가진 Personal Access Token이 필요합니다.")
+                Text("GitHub 알림 확인에는 notifications 권한(필수)이 필요합니다.\n비공개 레포의 멘션·댓글 위치로 바로 이동하려면 repo 권한도 함께 선택해 주세요.")
                     .font(GCTypography.meta)
                     .foregroundStyle(GCColor.textSecondary)
                     .multilineTextAlignment(.center)
@@ -54,9 +56,9 @@ struct OnboardingView: View {
 
             VStack(spacing: GCSpacing.md + 2) {
                 Button {
-                    NSWorkspace.shared.open(tokenCreateURL)
+                    NSWorkspace.shared.open(GitHubTokenLinks.createTokenURL)
                 } label: {
-                    Label("GitHub에서 토큰 발급받기", systemImage: "arrow.up.right.square")
+                    Label("GitHub에서 토큰 발급받기 (notifications, repo)", systemImage: "arrow.up.right.square")
                         .font(GCTypography.controlStrong)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 2)
